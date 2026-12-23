@@ -28,6 +28,14 @@ const BASE: Components = {
   ),
 };
 
+// remark-math reads "$$ x $$" written on one line as inline math. Authors mean a
+// displayed formula by it, so a line holding nothing else is put in block form.
+const ONE_LINE_DISPLAY_MATH = /^[ \t]*\$\$([^\n$]+)\$\$[ \t]*$/gm;
+
+export function blockMath(text: string): string {
+  return text.replace(ONE_LINE_DISPLAY_MATH, (_, formula: string) => `$$\n${formula.trim()}\n$$`);
+}
+
 export default function Markdown({
   text,
   className = "prose-paper",
@@ -44,7 +52,7 @@ export default function Markdown({
         rehypePlugins={REHYPE}
         components={components ? { ...BASE, ...components } : BASE}
       >
-        {text}
+        {blockMath(text)}
       </ReactMarkdown>
     </div>
   );

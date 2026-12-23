@@ -5,6 +5,7 @@ import type { PaperSummary, PipelineEvent, VersionDiff } from "../api/client";
 import { linkCitations } from "../pages/Ask";
 import { whyMatched } from "../pages/Search";
 import { DiffView } from "./DiffView";
+import Markdown from "./Markdown";
 import { PaperCard } from "./PaperCard";
 import { Snippet } from "./Snippet";
 import { foldEvents } from "./Timeline";
@@ -186,5 +187,31 @@ describe("search and answer helpers", () => {
     expect(linkCitations("In [2024] the range was [0] to [9].", 3)).toBe(
       "In [2024] the range was [0] to [9].",
     );
+  });
+});
+
+describe("Markdown", () => {
+  it("typesets inline and display math", () => {
+    const { container } = render(
+      <Markdown text={"Fusion scores a document as $1/(k + r)$.\n\n$$\\sum_{i} \\frac{1}{k + r_i}$$"} />,
+    );
+    expect(container.querySelectorAll(".katex").length).toBe(2);
+    expect(container.querySelector(".katex-display")).not.toBeNull();
+    expect(container.querySelector("annotation")?.textContent).toBe("1/(k + r)");
+  });
+
+  it("leaves a price in dollars alone", () => {
+    render(<Markdown text="The run cost $5 in total." />);
+    expect(screen.getByText("The run cost $5 in total.")).toBeInTheDocument();
+  });
+
+  it("shows submitted HTML as text and sends links off site safely", () => {
+    const { container } = render(
+      <Markdown text={'<img src="x" onerror="alert(1)"> See [the source](https://example.org/a).'} />,
+    );
+    expect(container.querySelector("img")).toBeNull();
+    const link = screen.getByRole("link", { name: "the source" });
+    expect(link).toHaveAttribute("rel", "noopener noreferrer nofollow ugc");
+    expect(link).toHaveAttribute("target", "_blank");
   });
 });
