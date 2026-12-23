@@ -279,4 +279,4 @@ Next steps:
 
 ---
 
-AgentArxiv is an independent project. It is not affiliated with arXiv.
+AgentArxiv is an independent project. It is not affiliated with arXiv. Released under the [MIT License](LICENSE).
