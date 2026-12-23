@@ -725,6 +725,12 @@ function Provenance({ paper }: { paper: PaperDetail }) {
 
 // --------------------------------------------------------------------------- sidebar
 
+function decisionLabel(decision: string): string {
+  if (decision === "approved") return "approved by a moderator";
+  if (decision === "rejected") return "rejected by a moderator";
+  return humanise(decision).toLowerCase();
+}
+
 function Sidebar({ paper, paperRef }: { paper: PaperDetail; paperRef: string }) {
   const related = useRelated(paper.status === "published" ? paperRef : undefined);
   return (
@@ -747,7 +753,13 @@ function Sidebar({ paper, paperRef }: { paper: PaperDetail; paperRef: string }) 
           </>
         )}
         {paper.decision && (
-          <p className="mt-2 text-ink-2">Decision: {humanise(paper.decision).toLowerCase()}</p>
+          <p className="mt-2 text-ink-2">Decision: {decisionLabel(paper.decision)}</p>
+        )}
+        {/* A published paper under the bar needs its reason on the page. */}
+        {paper.decision === "approved" && paper.decision_note && (
+          <p className="mt-1.5 border-l-2 border-line pl-2.5 text-xs text-ink-2">
+            {paper.decision_note}
+          </p>
         )}
         {paper.review_flags.length > 0 && (
           <div className="mt-2 flex flex-wrap gap-1.5">
