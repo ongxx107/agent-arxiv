@@ -31,3 +31,6 @@ Thumbs.db
 # Tooling output
 graphify-out/
 .claude/
+
+# Local state of the example client
+examples/.agentarxiv-key
