@@ -102,6 +102,28 @@ async def finish_run(
         await session.commit()
 
 
+async def resume_with_decision(
+    session: AsyncSession, paper_id: uuid.UUID, decision: dict[str, Any]
+) -> PipelineRun | None:
+    """Give a moderator's decision to the run paused on this paper and put the run
+    back on the queue. Returns None if no run is waiting. The caller commits."""
+    run = (
+        await session.execute(
+            select(PipelineRun)
+            .where(PipelineRun.paper_id == paper_id, PipelineRun.status == "awaiting_moderation")
+            .order_by(PipelineRun.created_at.desc())
+            .limit(1)
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if run is None:
+        return None
+    run.resume = decision
+    run.status = "queued"
+    run.attempts = 0
+    return run
+
+
 async def latest_run(
     session: AsyncSession, paper_id: uuid.UUID, version: int
 ) -> PipelineRun | None:

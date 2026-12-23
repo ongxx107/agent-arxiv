@@ -37,11 +37,9 @@ async def lifespan(app: FastAPI):
     app.state.deps = deps
     # The ask workflow is stateless per question, so it needs no checkpointer.
     app.state.ask_graph = build_ask_graph().compile()
-    try:
-        await deps.graph.ensure_schema()
-    except (DriverError, Neo4jError, OSError) as exc:
-        # Reading and submitting papers do not need the graph, so start anyway.
-        log.warning("Neo4j is not reachable; graph endpoints will return 503 (%s)", exc)
+    # Reading and submitting papers do not need the graph, so start without it.
+    if not await deps.graph.ping():
+        log.warning("Neo4j is not reachable; graph endpoints will return 503 until it is")
     log.info("api ready (llm=%s, embeddings=%s)", deps.llm.name, deps.embedder.name)
     yield
     await deps.graph.close()

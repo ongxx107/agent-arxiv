@@ -12,6 +12,7 @@ import os
 import signal
 import socket
 import uuid
+from collections.abc import AsyncIterator
 
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.graph.state import CompiledStateGraph
@@ -19,7 +20,7 @@ from langgraph.types import Command
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 
-from app.config import get_settings
+from app.config import Settings, get_settings
 from app.db import dispose_engine
 from app.models import PipelineRun
 from app.services import queue
@@ -28,6 +29,26 @@ from app.workflows.ingest import build_ingest_graph
 
 log = logging.getLogger("agentarxiv.worker")
 HEARTBEAT_SECONDS = 30
+
+
+@contextlib.asynccontextmanager
+async def open_ingest_graph(
+    settings: Settings, pool_size: int = 4
+) -> AsyncIterator[CompiledStateGraph]:
+    """The ingestion graph compiled on a Postgres checkpointer.
+
+    The checkpointer gets its own small psycopg pool: it needs autocommit
+    connections, which the SQLAlchemy pool the rest of the app uses does not give.
+    """
+    async with AsyncConnectionPool(
+        settings.psycopg_conninfo,
+        max_size=pool_size,
+        kwargs={"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row},
+        open=False,
+    ) as pool:
+        saver = AsyncPostgresSaver(pool)
+        await saver.setup()
+        yield build_ingest_graph().compile(checkpointer=saver)
 
 
 async def _heartbeat(deps: Deps, run_id: uuid.UUID) -> None:
@@ -89,17 +110,8 @@ async def run_worker(stop: asyncio.Event) -> None:
     settings = get_settings()
     deps = build_deps()
     worker_id = f"{socket.gethostname()}:{os.getpid()}"
-    await deps.graph.ensure_schema()
 
-    async with AsyncConnectionPool(
-        settings.psycopg_conninfo,
-        max_size=settings.worker_concurrency + 2,
-        kwargs={"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row},
-        open=False,
-    ) as pool:
-        saver = AsyncPostgresSaver(pool)
-        await saver.setup()
-        graph = build_ingest_graph().compile(checkpointer=saver)
+    async with open_ingest_graph(settings, settings.worker_concurrency + 2) as graph:
         log.info(
             "worker %s ready (llm=%s, embeddings=%s, concurrency=%s)",
             worker_id,

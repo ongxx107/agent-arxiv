@@ -22,19 +22,15 @@ import pytest  # noqa: E402
 import pytest_asyncio  # noqa: E402
 from alembic.config import Config  # noqa: E402
 from httpx import ASGITransport, AsyncClient  # noqa: E402
-from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver  # noqa: E402
 from langgraph.graph.state import CompiledStateGraph  # noqa: E402
-from psycopg.rows import dict_row  # noqa: E402
-from psycopg_pool import AsyncConnectionPool  # noqa: E402
 from sqlalchemy import text  # noqa: E402
 
 from alembic import command  # noqa: E402
 from app.config import get_settings  # noqa: E402
 from app.main import app, lifespan  # noqa: E402
 from app.services import queue  # noqa: E402
-from app.worker import process  # noqa: E402
+from app.worker import open_ingest_graph, process  # noqa: E402
 from app.workflows.deps import Deps  # noqa: E402
-from app.workflows.ingest import build_ingest_graph  # noqa: E402
 
 TABLES = (
     "reviews, comments, endorsements, pipeline_runs, citations, concept_relations, "
@@ -60,21 +56,15 @@ async def client(migrated_database) -> AsyncIterator[AsyncClient]:
 
 @pytest_asyncio.fixture(scope="session")
 async def deps(client) -> Deps:
+    await app.state.deps.graph.ensure_schema()
     return app.state.deps
 
 
 @pytest_asyncio.fixture(scope="session")
 async def ingest_graph(deps) -> AsyncIterator[CompiledStateGraph]:
     """The ingestion graph on the real Postgres checkpointer, as the worker runs it."""
-    async with AsyncConnectionPool(
-        get_settings().psycopg_conninfo,
-        max_size=4,
-        kwargs={"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row},
-        open=False,
-    ) as pool:
-        saver = AsyncPostgresSaver(pool)
-        await saver.setup()
-        yield build_ingest_graph().compile(checkpointer=saver)
+    async with open_ingest_graph(get_settings()) as graph:
+        yield graph
 
 
 @pytest_asyncio.fixture(autouse=True)

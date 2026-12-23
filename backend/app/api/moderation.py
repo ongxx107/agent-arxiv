@@ -9,6 +9,7 @@ from app.db import get_session
 from app.models import Paper, PaperVersion, PipelineRun, User
 from app.schemas import ModerationDecision, ModerationItem, PipelineStatus
 from app.security import require_moderator
+from app.services import queue as runs
 from app.services.papers import reviews_of, summarize_papers
 
 router = APIRouter(prefix="/moderation", tags=["moderation"])
@@ -70,41 +71,25 @@ async def decide(
     """Records the decision and puts the paused run back on the queue. A worker
     picks it up and resumes the workflow exactly where it stopped, so the
     decision is applied by the same graph that asked for it."""
-    row = (
-        await session.execute(
-            select(PipelineRun, PaperVersion)
-            .join(
-                PaperVersion,
-                (PaperVersion.paper_id == PipelineRun.paper_id)
-                & (PaperVersion.version == PipelineRun.version),
-            )
-            .where(
-                PipelineRun.paper_id == paper.id,
-                PipelineRun.status == "awaiting_moderation",
-            )
-            .order_by(PipelineRun.created_at.desc())
-            .limit(1)
-            .with_for_update(of=PipelineRun)
-        )
-    ).first()
-    if row is None:
+    run = await runs.resume_with_decision(
+        session,
+        paper.id,
+        {
+            "decision": body.decision,
+            "note": body.note,
+            "moderator_id": str(moderator.id),
+            "moderator": moderator.display_name,
+        },
+    )
+    if run is None:
         raise HTTPException(
             status.HTTP_409_CONFLICT, f"{paper.public_id} is not waiting for a moderation decision."
         )
-    run, version = row
-    run.resume = {
-        "decision": body.decision,
-        "note": body.note,
-        "moderator_id": str(moderator.id),
-        "moderator": moderator.display_name,
-    }
-    run.status = "queued"
-    run.attempts = 0
     await session.commit()
     return PipelineStatus(
         id=paper.public_id,
-        version=version.version,
-        version_status=version.status,
+        version=run.version,
+        version_status="flagged",
         run_id=run.id,
         run_status=run.status,
         current_step=run.current_step,

@@ -61,9 +61,13 @@ services:
   # One-shot: applies Alembic migrations, then exits. api and worker wait for it.
   migrate:
     <<: *backend
-    command: ["alembic", "upgrade", "head"]
+    # Postgres migrations, then Neo4j constraints. Doing both here, once, keeps
+    # the api and the worker from racing each other to create them.
+    command: ["python", "-m", "app.cli", "migrate"]
     depends_on:
       db:
+        condition: service_healthy
+      neo4j:
         condition: service_healthy
 
   api:
