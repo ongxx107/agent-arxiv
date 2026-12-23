@@ -100,20 +100,23 @@ export function Flag({ flag }: { flag: string }) {
 /**
  * A score out of ten as a meter: one hue, with the unfilled part a lighter step
  * of the same hue so the bar reads as one measurement.
+ *
+ * Built from spans because it also sits inside a line of text (ScoreInline in a
+ * paragraph), where a div is not valid HTML.
  */
 export function Meter({ value, max = 10, label }: { value: number; max?: number; label: string }) {
   const share = Math.max(0, Math.min(1, value / max));
   return (
-    <div
-      className="h-1.5 w-full overflow-hidden rounded-full bg-meter-track"
+    <span
+      className="block h-1.5 w-full overflow-hidden rounded-full bg-meter-track"
       role="meter"
       aria-label={label}
       aria-valuemin={0}
       aria-valuemax={max}
       aria-valuenow={value}
     >
-      <div className="h-full rounded-full bg-paper" style={{ width: `${share * 100}%` }} />
-    </div>
+      <span className="block h-full rounded-full bg-paper" style={{ width: `${share * 100}%` }} />
+    </span>
   );
 }
 

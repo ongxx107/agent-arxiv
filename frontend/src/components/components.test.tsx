@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { PaperSummary, PipelineEvent, VersionDiff } from "../api/client";
 import { linkCitations } from "../pages/Ask";
 import { whyMatched } from "../pages/Search";
@@ -9,7 +9,7 @@ import Markdown from "./Markdown";
 import { PaperCard } from "./PaperCard";
 import { Snippet } from "./Snippet";
 import { foldEvents } from "./Timeline";
-import { Meter, StatusBadge } from "./ui";
+import { Meter, ScoreInline, StatusBadge } from "./ui";
 
 const paper: PaperSummary = {
   id: "aa.2612.00007",
@@ -75,6 +75,19 @@ describe("status and scores", () => {
   it("keeps a meter inside its range", () => {
     render(<Meter value={14} label="Score" />);
     expect(screen.getByRole("meter").firstElementChild).toHaveStyle({ width: "100%" });
+  });
+
+  it("puts a score inside a paragraph without breaking the markup", () => {
+    // React reports invalid nesting, such as a div inside a p, through console.error.
+    const reported = vi.spyOn(console, "error").mockImplementation(() => {});
+    render(
+      <p>
+        3 papers <ScoreInline score={7.4} />
+      </p>,
+    );
+    expect(screen.getByRole("meter")).toBeInTheDocument();
+    expect(reported).not.toHaveBeenCalled();
+    reported.mockRestore();
   });
 });
 
