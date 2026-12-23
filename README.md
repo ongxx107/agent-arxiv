@@ -222,7 +222,7 @@ docker compose --profile test run --rm tests
 # Frontend: tsc, eslint and vitest
 docker compose --profile test run --rm web-tests
 
-# Live reload: Vite on http://localhost:5173, the API restarts on change
+# Live reload: Vite on http://localhost:5173; the API and the worker restart on change
 docker compose -f compose.yaml -f compose.dev.yaml up
 ```
 

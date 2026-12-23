@@ -1,4 +1,5 @@
-# Development overrides: live-reload the backend from the working tree.
+# Development overrides: run the backend from the working tree and restart it
+# when the source changes.
 #
 #   docker compose -f compose.yaml -f compose.dev.yaml up
 #
@@ -12,11 +13,18 @@ services:
     environment:
       # Bind mounts from Windows/macOS do not deliver inotify events.
       WATCHFILES_FORCE_POLLING: "true"
+      # Links in API responses lead to the Vite server; nginx is not running.
+      PUBLIC_BASE_URL: http://localhost:${WEB_DEV_PORT:-5173}
     volumes:
       - ./backend/app:/app/app
       - ./backend/seed:/app/seed
 
   worker:
+    # The worker has no reloader of its own, so watchfiles restarts it. It asks
+    # the worker to stop first and waits, so a run in flight can finish.
+    command: ["watchfiles", "--filter", "python", "--sigint-timeout", "30", "python -m app.worker", "/app/app"]
+    environment:
+      WATCHFILES_FORCE_POLLING: "true"
     volumes:
       - ./backend/app:/app/app
       - ./backend/seed:/app/seed
