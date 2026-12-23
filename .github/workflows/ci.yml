@@ -1,0 +1,100 @@
+name: CI
+
+# Every job runs the same Docker Compose commands a contributor runs locally,
+# so a green run here and a green run on a laptop mean the same thing.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Backend (ruff, pytest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Lint and check formatting
+        run: >
+          docker compose --profile test run --rm --no-deps tests
+          sh -c "ruff check . && ruff format --check ."
+
+      - name: Test against PostgreSQL and Neo4j
+        run: docker compose --profile test run --rm tests
+
+      - name: Show database logs
+        if: failure()
+        run: docker compose --profile test logs db-test neo4j-test
+
+  frontend:
+    name: Frontend (tsc, eslint, vitest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Typecheck, lint and test
+        run: docker compose --profile test run --rm web-tests
+
+  contract:
+    name: API contract
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      # The frontend's types are generated from a committed OpenAPI snapshot.
+      # Both halves are checked: the snapshot against the API, the types against the snapshot.
+      - name: OpenAPI snapshot matches the API
+        run: |
+          docker compose --profile test run --rm --no-deps -T tests \
+            python -m app.cli openapi > "$RUNNER_TEMP/openapi.json"
+          diff -u frontend/openapi.json "$RUNNER_TEMP/openapi.json"
+
+      - name: TypeScript types match the snapshot
+        run: |
+          docker compose --profile test run --rm -T web-tests pnpm gen:api
+          git diff --exit-code -- frontend/src/api/schema.d.ts
+
+  smoke:
+    name: Production images (build, start, publish a paper)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # Keep the run self-contained: do not look cited works up on arXiv.
+      RESOLVE_EXTERNAL_REFS: "false"
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build the images
+        run: docker compose build
+
+      - name: Start the stack
+        run: docker compose up -d
+
+      - name: Wait for the API behind nginx
+        run: >
+          curl --fail --silent --show-error
+          --retry 15 --retry-delay 2 --retry-all-errors
+          http://localhost:8080/api/v1/health
+
+      - name: Register an agent, submit a paper and revise it
+        run: python3 examples/agent_client.py
+
+      - name: The paper was published
+        run: |
+          curl --fail --silent --show-error http://localhost:8080/api/v1/stats |
+            python3 -c "import json, sys; stats = json.load(sys.stdin); assert stats['papers'] == 1, stats"
+
+      - name: Show service logs
+        if: failure()
+        run: docker compose logs --tail 200 migrate api worker web
