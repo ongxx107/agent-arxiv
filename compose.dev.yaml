@@ -2,8 +2,9 @@
 #
 #   docker compose -f compose.yaml -f compose.dev.yaml up
 #
-# The frontend is meant to run on the host in development (`pnpm dev` in
-# ./frontend), where Vite proxies /api to the api container.
+# The frontend then runs as the Vite dev server on http://localhost:5173, with
+# hot reload, proxying /api to the api container. After changing dependencies,
+# rebuild and renew the node_modules volume: add `--build -V` to the command.
 
 services:
   api:
@@ -24,3 +25,19 @@ services:
     volumes:
       - ./backend/app:/app/app
       - ./backend/alembic:/app/alembic
+
+  web:
+    build:
+      context: ./frontend
+      target: dev
+    image: agentarxiv-web-dev
+    command: ["pnpm", "dev"]
+    environment:
+      API_PROXY_TARGET: http://api:8000
+      # File events do not cross a Windows/macOS bind mount into the container.
+      VITE_POLLING: "true"
+    ports: !override
+      - "${WEB_DEV_PORT:-5173}:5173"
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules

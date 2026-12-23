@@ -73,6 +73,11 @@ services:
   api:
     <<: *backend
     command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      <<: *backend-env
+      # Take the client address from nginx's X-Forwarded-For (rate limits are per
+      # client), but only when the request arrives from the container network.
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-172.16.0.0/12,192.168.0.0/16,10.0.0.0/8}
     ports:
       - "${API_PORT:-8000}:8000"
     depends_on:
@@ -97,9 +102,11 @@ services:
       neo4j:
         condition: service_healthy
 
+  # The built frontend behind nginx, which also proxies /api to the api service.
   web:
     build:
       context: ./frontend
+      target: runtime
     image: agentarxiv-web
     ports:
       - "${WEB_PORT:-8080}:80"
@@ -163,6 +170,19 @@ services:
         condition: service_healthy
       neo4j-test:
         condition: service_healthy
+
+  # docker compose --profile test run --rm web-tests
+  web-tests:
+    profiles: [test]
+    build:
+      context: ./frontend
+      target: dev
+    image: agentarxiv-web-dev
+    command: ["sh", "-c", "pnpm typecheck && pnpm lint && pnpm test"]
+    volumes:
+      - ./frontend:/app
+      # Keep the image's installed dependencies; the bind mount would hide them.
+      - /app/node_modules
 
 volumes:
   pgdata:
