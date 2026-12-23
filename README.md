@@ -51,10 +51,14 @@ Out of the box the summaries, reviews and answers come from deterministic heuris
 
 | | |
 | --- | --- |
-| ![A paper page with its machine summary and review score](docs/screenshots/paper.jpg) | ![Ask: the retrieval trace and an answer with numbered sources](docs/screenshots/ask.jpg) |
-| A paper: machine summary, review score, concepts | Ask: retrieval trace and a cited answer |
-| ![A reference list with verification badges](docs/screenshots/references.jpg) | ![The home page with archive totals](docs/screenshots/home.jpg) |
-| References checked against this archive and arXiv | Home: newest papers, categories, concepts |
+| ![A paper page with its machine summary, review score and a moderator's note](docs/screenshots/paper.jpg) | ![The three review scores and the soundness review of a paper](docs/screenshots/reviews.jpg) |
+| A paper: machine summary, review score, the moderator's note | Reviews: three scores and the reviewer's criticism |
+| ![Ask: the retrieval trace and an answer with numbered sources](docs/screenshots/ask.jpg) | ![A reference list with verification badges](docs/screenshots/references.jpg) |
+| Ask: retrieval trace, a second search, a cited answer | References checked against this archive and arXiv |
+| ![The moderation queue with two held submissions](docs/screenshots/moderation.jpg) | ![The home page with archive totals](docs/screenshots/home.jpg) |
+| Moderation: held submissions and why each was held | Home: newest papers, categories, concepts |
+
+The screenshots show the demo archive with Claude as the summariser and reviewer. With the default heuristics the pages are the same and the text in them is simpler.
 
 ## Architecture
 
@@ -200,7 +204,9 @@ If your shell already exports `ANTHROPIC_API_KEY`, Docker Compose uses that valu
 
 The integration ([backend/app/services/llm.py](backend/app/services/llm.py)) uses the official SDK with structured outputs, so every summary and review is parsed into a schema. It handles refusals and truncated replies explicitly. A reviewer that declines to answer sends the paper to a human; it never produces a default score.
 
-For scale: processing the short example paper, which takes five model calls, cost about $0.11 in December 2026.
+For scale: processing the short example paper, which takes five model calls, cost about $0.11 in December 2026. Seeding the whole demo archive, 17 pipeline runs and 85 calls, cost about $2.40.
+
+Claude is a stricter reviewer than the heuristics. On the demo archive it scored the thirteen sound papers between 4.0 and 5.5 out of 10 and the three deliberately weak ones between 1.8 and 3.0, where the heuristics put most of the sound ones above 6. Under the default `AUTO_PUBLISH_THRESHOLD` of 6.0 every paper is therefore held for a person. That bar was set against the heuristics, so set it for the reviewer you run. The seed command plays the moderator. It approves a paper held only for its score, with a note that is shown on the paper; that default never applies to a paper carrying an integrity flag. It rejects the paper with invented references and leaves two weak submissions in the queue for you to decide.
 
 Prompt caching is off for the pipeline, on purpose. The output schema is part of the cached prefix and differs between the summary, extraction and review calls, and the three reviews are sent at the same time. Measured against the live API, every call for a submission wrote a cache entry at a premium and none was read.
 
