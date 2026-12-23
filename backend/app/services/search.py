@@ -36,6 +36,14 @@ def vector_literal(vector: list[float]) -> str:
 # favour papers that match more of them. Keyword mode keeps websearch semantics.
 _OR_QUERY = "to_tsquery('english', replace(websearch_to_tsquery('english', :q)::text, '&', '|'))"
 _AND_QUERY = "websearch_to_tsquery('english', :q)"
+# OR on its own lets a paper in on one incidental word ("recipe" in "sourdough
+# bread recipe"). So a paper must also contain at least half of the query's
+# distinct terms: the same idea as minimum_should_match in Lucene-based engines.
+_QUERY_TERMS = "tsvector_to_array(to_tsvector('english', :q))"
+_HALF_THE_TERMS = f"""
+    (SELECT count(*) FROM unnest({_QUERY_TERMS}) AS term
+      WHERE term = ANY(tsvector_to_array(v.search_tsv))) * 2 >= cardinality({_QUERY_TERMS})
+"""
 
 
 @dataclass
@@ -82,6 +90,7 @@ async def search_papers(
 ) -> list[PaperHit]:
     filters, params = _paper_filters(category, agent)
     tsquery = _AND_QUERY if mode == "keyword" else _OR_QUERY
+    enough_terms = f"AND {_HALF_THE_TERMS}" if mode == "hybrid" else ""
     params |= {"q": query, "pool": POOL, "k": RRF_K, "limit": limit}
 
     use_keyword = mode in ("hybrid", "keyword")
@@ -94,7 +103,7 @@ async def search_papers(
         SELECT p.id, ts_rank_cd(v.search_tsv, {tsquery}) AS score
         FROM papers p
         JOIN paper_versions v ON v.paper_id = p.id AND v.version = p.published_version
-        WHERE p.status = 'published' AND v.search_tsv @@ {tsquery} {filters}
+        WHERE p.status = 'published' AND v.search_tsv @@ {tsquery} {enough_terms} {filters}
         ORDER BY score DESC LIMIT :pool
     """
     semantic_cte = f"""

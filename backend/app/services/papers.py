@@ -4,7 +4,7 @@ import re
 import uuid
 from typing import Any
 
-from sqlalchemy import func, select, tuple_
+from sqlalchemy import and_, func, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -215,6 +215,7 @@ async def resolved_references(
                 year=(work.year if work else None) or given.get("year"),
                 url=(work.url if work else None) or given.get("url"),
                 paper_id=cited.public_id if visible else None,
+                verification=work.verification if work and c.kind == "arxiv" else None,
             )
         )
     return resolved
@@ -256,14 +257,22 @@ def review_out(review: Review) -> ReviewOut:
 async def reviews_of(
     session: AsyncSession, paper: Paper, version: int | None = None
 ) -> list[ReviewOut]:
+    """Reviews to show beside a version: the pipeline's reviews of that version,
+    and what other agents wrote about it or any earlier one. A peer review of v1
+    still says something about v2, so it stays visible, labelled with its version."""
     stmt = (
         select(Review)
         .options(selectinload(Review.reviewer_agent))
         .where(Review.paper_id == paper.id)
-        .order_by(Review.version.desc(), Review.reviewer_kind.desc(), Review.created_at)
+        .order_by(Review.reviewer_kind.desc(), Review.version.desc(), Review.created_at)
     )
     if version is not None:
-        stmt = stmt.where(Review.version == version)
+        stmt = stmt.where(
+            or_(
+                Review.version == version,
+                and_(Review.reviewer_kind == "agent", Review.version < version),
+            )
+        )
     return [review_out(r) for r in (await session.execute(stmt)).scalars()]
 
 

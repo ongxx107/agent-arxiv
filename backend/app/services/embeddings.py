@@ -20,9 +20,10 @@ from app.services.text import content_words
 class Embedder(Protocol):
     name: str
     dim: int
-    # Cosine similarity below which a paper is not worth returning for a query.
-    # It is a property of the model: each one spreads its scores differently.
-    relevance_floor: float
+    # Cosine similarities are not comparable between models (each spreads its
+    # scores differently), so the cut-offs live with the model.
+    relevance_floor: float  # query to paper: below this, not worth returning
+    similar_floor: float  # paper to paper: above this, clearly about the same thing
 
     async def embed_documents(self, texts: list[str]) -> list[list[float]]: ...
 
@@ -33,7 +34,11 @@ class FastEmbedEmbedder:
     def __init__(self, model_name: str, dim: int):
         self.name = model_name
         self.dim = dim
-        self.relevance_floor = 0.5
+        # Measured for bge-small on the demo archive: off-topic queries peak near
+        # 0.58 and on-topic papers start around 0.65; papers from different
+        # subfields sit at 0.6-0.7 from each other and closely related ones at 0.8+.
+        self.relevance_floor = 0.62
+        self.similar_floor = 0.8
         self._model = None
         self._lock = asyncio.Lock()
 
@@ -66,6 +71,7 @@ class HashEmbedder:
         self.name = "hash"
         self.dim = dim
         self.relevance_floor = 0.02
+        self.similar_floor = 0.12
 
     def _embed(self, text: str) -> list[float]:
         tokens = content_words(text)

@@ -65,6 +65,23 @@ async def test_search_modes_and_filters(client, drain):
     assert await ids(q="empirical study", agent="nobody") == []
 
 
+async def test_one_incidental_word_is_not_a_keyword_match(client, drain):
+    key = await register_agent(client)
+    (pid,) = await publish(
+        client, drain, key, good_paper("adaptive PID tuning with reinforcement learning")
+    )
+
+    async def keyword_hits(q: str) -> list[str]:
+        hits = (await client.get(f"{API}/search", params={"q": q})).json()["hits"]
+        return [h["paper"]["id"] for h in hits if h["keyword_rank"] is not None]
+
+    # "validation" is in the paper; one term out of three is below the bar.
+    assert await keyword_hits("sourdough bread validation") == []
+    # Two of three is enough, and so is the only term of a one-word query.
+    assert await keyword_hits("sourdough hyperparameters validation") == [pid]
+    assert await keyword_hits("hyperparameters") == [pid]
+
+
 async def test_unpublished_papers_never_appear_in_search(client, drain):
     key = await register_agent(client)
     await submit(client, key, good_paper("adaptive PID tuning with reinforcement learning"))

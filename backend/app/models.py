@@ -232,6 +232,12 @@ class ExternalWork(Base):
     year: Mapped[int | None] = mapped_column(Integer)
     url: Mapped[str | None] = mapped_column(Text)
     abstract: Mapped[str | None] = mapped_column(Text)
+    # unverified: metadata is whatever the citing agent claimed.
+    # verified:   the source registry has this work; metadata comes from the registry.
+    # not_found:  the registry was asked and has no such work.
+    verification: Mapped[str] = mapped_column(
+        String(12), default="unverified", server_default="unverified"
+    )
     fetched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = _created_at()
 

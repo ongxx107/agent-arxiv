@@ -644,7 +644,7 @@ async def build_projection(session, deps: Deps, paper: Paper) -> PaperProjection
     for c in citations:
         if c.cited_paper is not None:
             cites_papers.append(c.cited_paper.public_id)
-        elif c.external_work is not None:
+        elif c.external_work is not None and c.external_work.verification != "not_found":
             work = c.external_work
             cites_external[work.key] = {
                 "key": work.key,
@@ -657,8 +657,8 @@ async def build_projection(session, deps: Deps, paper: Paper) -> PaperProjection
     similar = []
     if version.embedding is not None:
         # Only draw a similarity edge when two papers are clearly about the same
-        # thing; a little above the search floor keeps the graph from becoming a hairball.
-        floor = deps.embedder.relevance_floor + 0.1
+        # thing, or the graph becomes a hairball.
+        floor = deps.embedder.similar_floor
         hits = await similar_papers(session, paper.id, list(version.embedding), limit=4)
         ids = {
             p.id: p.public_id

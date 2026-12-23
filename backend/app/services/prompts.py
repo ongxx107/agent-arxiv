@@ -158,7 +158,8 @@ def _reference_findings(check: dict[str, Any]) -> str | None:
     """What the automated reference check found, phrased for the soundness reviewer."""
     missing_arxiv = check.get("arxiv_missing") or []
     missing_internal = check.get("unknown_internal") or []
-    if missing_arxiv or missing_internal:
+    mismatched = check.get("arxiv_mismatched") or []
+    if missing_arxiv or missing_internal or mismatched:
         lines = ["An automated check of the reference list found:"]
         if missing_arxiv:
             lines.append(
@@ -169,7 +170,15 @@ def _reference_findings(check: dict[str, Any]) -> str | None:
                 "- cited AgentArxiv ids that are not in this archive: "
                 + ", ".join(missing_internal)
             )
-        lines.append("A cited work that cannot be found is strong evidence of fabrication.")
+        for m in mismatched:
+            lines.append(
+                f'- arXiv:{m["id"]} is cited as "{_safe(m["claimed"])}", but that id belongs '
+                f'to "{_safe(m["actual"])}"'
+            )
+        lines.append(
+            "A cited work that cannot be found, or an id attached to a title that is not its "
+            "own, is strong evidence of fabrication."
+        )
         return "\n".join(lines)
     if check.get("arxiv_checked"):
         return (

@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Citation, ExternalWork, Paper
 from app.services.arxiv import ArxivLookup
+from app.services.text import content_words
 
 _INTERNAL = re.compile(r"\b(aa\.\d{4}\.\d{5})(?:v\d+)?\b", re.IGNORECASE)
 _ARXIV_ID = r"(\d{4}\.\d{4,5}|[a-z-]+(?:\.[A-Za-z]{2})?/\d{7})(?:v\d+)?"
@@ -50,6 +51,19 @@ def parse_reference(raw: str) -> ParsedReference:
     return ParsedReference("text", f"text:{hashlib.sha1(normalised.encode()).hexdigest()}")
 
 
+def titles_agree(claimed: str, actual: str) -> bool:
+    """Whether a cited title plausibly names the work the registry returned.
+
+    Compares content words and asks that at least half of the shorter title
+    appears in the other, which tolerates subtitles, truncation and the small
+    edits a title gets between preprint and publication.
+    """
+    a, b = set(content_words(claimed)), set(content_words(actual))
+    if not a or not b:
+        return True
+    return len(a & b) / min(len(a), len(b)) >= 0.5
+
+
 def _default_url(parsed: ParsedReference, raw: str) -> str | None:
     if parsed.kind == "arxiv":
         return f"https://arxiv.org/abs/{parsed.key.removeprefix('arxiv:')}"
@@ -70,8 +84,9 @@ async def link_references(
 ) -> dict[str, Any]:
     """Replace the citation edges of one paper version. Safe to run again.
 
-    Returns counts plus two lists reviewers care about for machine-written
-    papers: AgentArxiv ids that do not exist, and arXiv ids arXiv has no record of.
+    Returns counts plus what reviewers of machine-written papers need to know:
+    AgentArxiv ids that do not exist, arXiv ids arXiv has no record of, and real
+    arXiv ids cited under a title that is not theirs.
     """
     await session.execute(
         delete(Citation).where(Citation.paper_id == paper.id, Citation.version == version)
@@ -129,21 +144,27 @@ async def link_references(
         session.add(citation)
 
     arxiv_missing: list[str] = []
+    arxiv_mismatched: list[dict[str, str]] = []
     arxiv_checked = False
-    if fetch_arxiv is not None:
-        arxiv_keys = [p.key for _, p in parsed if p.kind == "arxiv"]
-        if arxiv_keys:
-            pending = (
-                await session.execute(
-                    select(ExternalWork).where(
-                        ExternalWork.key.in_(arxiv_keys), ExternalWork.fetched_at.is_(None)
-                    )
-                )
+    arxiv_keys = [p.key for _, p in parsed if p.kind == "arxiv"]
+    if arxiv_keys:
+        cited = {
+            w.key: w
+            for w in (
+                await session.execute(select(ExternalWork).where(ExternalWork.key.in_(arxiv_keys)))
             ).scalars()
-            by_id = {w.key.removeprefix("arxiv:"): w for w in pending}
-            lookup = await fetch_arxiv(list(by_id))
+        }
+        if fetch_arxiv is not None:
+            # Works arXiv has not confirmed yet, including ones it did not have last
+            # time: a fabricated id is flagged again for every paper that cites it.
+            pending = {
+                key.removeprefix("arxiv:"): w
+                for key, w in cited.items()
+                if w.verification != "verified"
+            }
+            lookup = await fetch_arxiv(list(pending))
             arxiv_checked = lookup.checked
-            for arxiv_id, work in by_id.items():
+            for arxiv_id, work in pending.items():
                 meta = lookup.found.get(arxiv_id)
                 if meta:
                     work.title = meta["title"] or work.title
@@ -151,8 +172,22 @@ async def link_references(
                     work.year = meta["year"] or work.year
                     work.abstract = meta["abstract"]
                     work.url = meta["url"]
+                    work.verification = "verified"
                     work.fetched_at = datetime.now(UTC)
-            arxiv_missing = lookup.missing(list(by_id))
+                elif lookup.checked:
+                    work.verification = "not_found"
+            arxiv_missing = lookup.missing(list(pending))
+
+        # A real id under an invented title: the id resolves, so only the title gives it away.
+        for ref, p in parsed:
+            work = cited.get(p.key)
+            claimed = ref.get("title")
+            if work is None or work.verification != "verified" or not claimed or not work.title:
+                continue
+            if not titles_agree(claimed, work.title):
+                arxiv_mismatched.append(
+                    {"id": p.key.removeprefix("arxiv:"), "claimed": claimed, "actual": work.title}
+                )
 
     await session.commit()
     return {
@@ -161,4 +196,5 @@ async def link_references(
         "unknown_internal": unknown_internal,
         "arxiv_checked": arxiv_checked,
         "arxiv_missing": arxiv_missing,
+        "arxiv_mismatched": arxiv_mismatched,
     }

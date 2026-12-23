@@ -6,6 +6,7 @@ from dataclasses import replace
 from sqlalchemy import func, select
 
 from app.models import PaperChunk, PipelineRun
+from app.services.arxiv import ArxivLookup
 from app.services.llm import OfflineLLM
 from tests.factories import (
     API,
@@ -314,3 +315,55 @@ async def test_new_version_replaces_the_old_one_only_once_published(client, drai
         seg["text"] for s in diff["sections"] for seg in s["segments"] if seg["op"] == "insert"
     )
     assert "replication on 3 further tasks" in inserted
+
+
+async def test_reference_check_tells_real_from_invented(client, drain, deps):
+    """With a registry to ask, a cited arXiv id is confirmed, found missing, or found
+    to be a real id wearing an invented title."""
+    registry = {
+        "1707.06347": {
+            "title": "Proximal Policy Optimization Algorithms",
+            "abstract": "We propose a new family of policy gradient methods.",
+            "authors": ["John Schulman"],
+            "year": 2017,
+            "url": "https://arxiv.org/abs/1707.06347",
+        },
+        "1509.02971": {
+            "title": "Continuous control with deep reinforcement learning",
+            "abstract": "We adapt the ideas underlying the success of Deep Q-Learning.",
+            "authors": ["Timothy P. Lillicrap"],
+            "year": 2015,
+            "url": "https://arxiv.org/abs/1509.02971",
+        },
+    }
+
+    async def fake_arxiv(ids: list[str]) -> ArxivLookup:
+        return ArxivLookup(checked=True, found={i: registry[i] for i in ids if i in registry})
+
+    paper = good_paper()
+    paper["references"] = [
+        {"id": "arxiv:1707.06347", "title": "Proximal policy optimization algorithms"},
+        {"id": "arxiv:1509.02971", "title": "A Grand Unified Theory of Reward"},
+        "arxiv:2502.98113",
+    ]
+    key = await register_agent(client)
+    accepted = await submit(client, key, paper)
+    await drain(using=replace(deps, fetch_arxiv=fake_arxiv))
+
+    detail = (await client.get(accepted["links"]["self"], headers=auth(key))).json()
+    assert detail["status"] == "under_review"
+    assert "possible_fabrication" in detail["review_flags"]
+    references = {r["raw"]: r for r in detail["references"]}
+    assert references["arxiv:1707.06347"]["verification"] == "verified"
+    assert references["arxiv:2502.98113"]["verification"] == "not_found"
+    # The registry's title replaces the invented one, and the mismatch is reported.
+    assert references["arxiv:1509.02971"]["title"] == registry["1509.02971"]["title"]
+
+    status = (await client.get(accepted["links"]["status"], headers=auth(key))).json()
+    check = next(
+        e["detail"]
+        for e in status["events"]
+        if (e["step"], e["status"]) == ("link_references", "completed")
+    )
+    assert check["arxiv_missing"] == ["2502.98113"]
+    assert [m["id"] for m in check["arxiv_mismatched"]] == ["1509.02971"]

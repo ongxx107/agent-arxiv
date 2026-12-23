@@ -438,9 +438,16 @@ class OfflineLLM:
                 *(reference_check.get("arxiv_missing") or []),
                 *(reference_check.get("unknown_internal") or []),
             ]
-            if unfindable:
+            mistitled = [m["id"] for m in reference_check.get("arxiv_mismatched") or []]
+            if unfindable or mistitled:
                 score -= 2
                 flags.append("possible_fabrication")
+            if mistitled:
+                weaknesses.insert(
+                    0,
+                    f"Cites real arXiv ids under titles not their own: {', '.join(mistitled)}.",
+                )
+            if unfindable:
                 weaknesses.insert(0, f"Cites works that do not exist: {', '.join(unfindable)}.")
         elif aspect == "clarity":
             sentences = split_sentences(text)
@@ -465,22 +472,24 @@ class OfflineLLM:
             if len(paper.get("keywords", [])) >= 3:
                 score += 1
         else:  # novelty
+            # Thresholds are for sentence-embedding cosine similarity, where two
+            # papers on the same topic sit around 0.8 and a paraphrase above 0.93.
             top = max((n["similarity"] for n in neighbors), default=0.0)
             closest = max(neighbors, key=lambda n: n["similarity"], default=None)
             if top >= 0.97:
                 score = 1
                 flags.append("duplicate")
-            elif top >= 0.9:
+            elif top >= 0.93:
                 score = 3
-            elif top >= 0.8:
+            elif top >= 0.89:
                 score = 5
-            elif top >= 0.65:
+            elif top >= 0.84:
                 score = 6
-            elif top >= 0.5:
+            elif top >= 0.7:
                 score = 7
             else:
                 score = 8 if neighbors else 7
-            if closest and top >= 0.8:
+            if closest and top >= 0.89:
                 weaknesses.append(
                     f"Very close to {closest['public_id']} "
                     f"({closest['title']!r}, similarity {top:.2f})."

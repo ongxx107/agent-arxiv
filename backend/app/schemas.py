@@ -247,6 +247,10 @@ class ResolvedReference(BaseModel):
     year: int | None = None
     url: str | None = None
     paper_id: str | None = Field(default=None, description="Set when it cites a paper here.")
+    verification: Literal["verified", "not_found", "unverified"] | None = Field(
+        default=None,
+        description="For external works: whether the source registry (arXiv) has the cited id.",
+    )
 
 
 class VersionInfo(BaseModel):
