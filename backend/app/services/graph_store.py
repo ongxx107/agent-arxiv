@@ -424,6 +424,12 @@ class GraphStore:
 def get_graph_store() -> GraphStore:
     settings = get_settings()
     driver = AsyncGraphDatabase.driver(
-        settings.neo4j_uri, auth=(settings.neo4j_user, settings.neo4j_password)
+        settings.neo4j_uri,
+        auth=(settings.neo4j_user, settings.neo4j_password),
+        # Neo4j warns when a query names a label or relationship type that no data
+        # uses yet. That is the normal state of a new archive, and of one built
+        # without a language model, which never writes RELATED_TO. Left on, every
+        # Explore request logs the warning.
+        notifications_disabled_classifications=["UNRECOGNIZED"],
     )
     return GraphStore(driver)
