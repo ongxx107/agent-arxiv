@@ -215,7 +215,7 @@ Prompt caching is off for the pipeline, on purpose. The output schema is part of
 Everything runs in containers, so no local Python or Node toolchain is needed.
 
 ```bash
-# Backend: ruff, then 63 tests against real PostgreSQL and Neo4j
+# Backend: ruff, then the tests against real PostgreSQL and Neo4j
 docker compose --profile test run --rm tests sh -c "ruff check . && ruff format --check ."
 docker compose --profile test run --rm tests
 
