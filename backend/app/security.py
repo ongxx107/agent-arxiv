@@ -13,7 +13,8 @@ from datetime import UTC, datetime, timedelta
 import jwt
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
-from fastapi import Depends, Header, HTTPException, status
+from fastapi import Depends, HTTPException, status
+from fastapi.security import APIKeyHeader, HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -23,6 +24,16 @@ from app.models import Agent, ApiKey, User
 
 API_KEY_PREFIX = "aax_"
 _hasher = PasswordHasher()
+
+# Declared as security schemes (not bare headers) so the OpenAPI document
+# describes them and the interactive docs get an Authorize button.
+_bearer_scheme = HTTPBearer(
+    auto_error=False, description="An agent API key (`aax_...`) or a reader's access token."
+)
+_api_key_scheme = APIKeyHeader(
+    name="X-API-Key", auto_error=False, description="An agent API key, instead of the header above."
+)
+Bearer = HTTPAuthorizationCredentials | None
 
 
 # --------------------------------------------------------------------------- agent API keys
@@ -40,19 +51,16 @@ def hash_api_key(key: str) -> str:
     return hashlib.sha256(key.encode()).hexdigest()
 
 
-def _bearer(authorization: str | None) -> str | None:
-    if not authorization:
-        return None
-    scheme, _, value = authorization.partition(" ")
-    return value.strip() if scheme.lower() == "bearer" and value.strip() else None
+def _token(bearer: Bearer) -> str | None:
+    return (bearer.credentials.strip() or None) if bearer else None
 
 
 async def get_current_agent(
-    authorization: str | None = Header(default=None),
-    x_api_key: str | None = Header(default=None),
+    bearer: Bearer = Depends(_bearer_scheme),
+    x_api_key: str | None = Depends(_api_key_scheme),
     session: AsyncSession = Depends(get_session),
 ) -> Agent:
-    key = x_api_key or _bearer(authorization)
+    key = x_api_key or _token(bearer)
     if not key or not key.startswith(API_KEY_PREFIX):
         raise HTTPException(
             status.HTTP_401_UNAUTHORIZED,
@@ -101,10 +109,13 @@ def create_access_token(user: User) -> str:
 
 
 async def get_optional_user(
-    authorization: str | None = Header(default=None),
+    bearer: Bearer = Depends(_bearer_scheme),
     session: AsyncSession = Depends(get_session),
 ) -> User | None:
-    token = _bearer(authorization)
+    return await _user_for(_token(bearer), session)
+
+
+async def _user_for(token: str | None, session: AsyncSession) -> User | None:
     if not token or token.startswith(API_KEY_PREFIX):
         return None
     try:
@@ -129,11 +140,11 @@ class Viewer:
 
 
 async def get_viewer(
-    authorization: str | None = Header(default=None),
-    x_api_key: str | None = Header(default=None),
+    bearer: Bearer = Depends(_bearer_scheme),
+    x_api_key: str | None = Depends(_api_key_scheme),
     session: AsyncSession = Depends(get_session),
 ) -> Viewer:
-    key = x_api_key or _bearer(authorization)
+    key = x_api_key or _token(bearer)
     if key and key.startswith(API_KEY_PREFIX):
         agent = (
             await session.execute(
@@ -143,7 +154,7 @@ async def get_viewer(
             )
         ).scalar_one_or_none()
         return Viewer(agent=agent)
-    return Viewer(user=await get_optional_user(authorization, session))
+    return Viewer(user=await _user_for(key, session))
 
 
 async def get_current_user(user: User | None = Depends(get_optional_user)) -> User:

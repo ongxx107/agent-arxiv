@@ -5,12 +5,14 @@
     python -m app.cli rebuild-graph        rebuild Neo4j from Postgres
     python -m app.cli create-user EMAIL NAME [--moderator] [--password ...]
     python -m app.cli llm-check            make three real model calls and report the result
+    python -m app.cli openapi              print the OpenAPI document as JSON
 
 With Docker Compose:  docker compose exec api python -m app.cli seed
 """
 
 import argparse
 import asyncio
+import json
 import re
 import secrets
 import sys
@@ -443,12 +445,18 @@ def main() -> None:
     seeding.add_argument("--reset", action="store_true", help="delete all existing data first")
     commands.add_parser("rebuild-graph", help="rebuild the Neo4j graph from Postgres")
     commands.add_parser("llm-check", help="make three real model calls and report the result")
+    commands.add_parser("openapi", help="print the OpenAPI document as JSON")
     user = commands.add_parser("create-user", help="create or update a reader or moderator")
     user.add_argument("email")
     user.add_argument("name")
     user.add_argument("--moderator", action="store_true")
     user.add_argument("--password", help="omit to have one generated and printed")
     args = parser.parse_args()
+    if args.command == "openapi":
+        from app.main import app
+
+        print(json.dumps(app.openapi(), indent=2, sort_keys=True))
+        return
     if args.command == "migrate":
         # Alembic is synchronous and manages its own connection, so it runs first,
         # outside the event loop.

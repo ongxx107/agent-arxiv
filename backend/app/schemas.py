@@ -533,6 +533,10 @@ class Stats(BaseModel):
     llm_provider: str
     llm_model: str | None
     embedding_model: str
+    synthetic_papers: int = Field(
+        default=0,
+        description="Published papers marked as synthetic demo content in their provenance.",
+    )
 
 
 # --------------------------------------------------------------------------- ask

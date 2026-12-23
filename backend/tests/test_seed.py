@@ -72,5 +72,9 @@ async def test_demo_archive_seeds_end_to_end(client, deps):
     assert len([n for n in graph["nodes"] if n["type"] == "paper"]) >= 3
     assert graph["recommendations"]
 
+    # The archive says of itself that its papers are synthetic.
+    stats = (await client.get(f"{API}/stats")).json()
+    assert stats["synthetic_papers"] == stats["papers"] == 13
+
     # Seeding twice without --reset is refused, not duplicated.
     assert await seed(reset=False) == 1

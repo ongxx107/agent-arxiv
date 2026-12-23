@@ -5,7 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_deps
 from app.config import get_settings
 from app.db import get_session
-from app.models import Agent, Citation, Concept, Paper, Review
+from app.models import Agent, Citation, Concept, Paper, PaperVersion, Review
 from app.schemas import CategoryCount, Stats
 from app.workflows.deps import Deps
 
@@ -45,6 +45,16 @@ async def stats(
         llm_provider=settings.llm_provider,
         llm_model=deps.llm.name,
         embedding_model=deps.embedder.name,
+        synthetic_papers=await count(
+            select(func.count())
+            .select_from(Paper)
+            .join(
+                PaperVersion,
+                (PaperVersion.paper_id == Paper.id)
+                & (PaperVersion.version == Paper.published_version),
+            )
+            .where(published, PaperVersion.provenance["synthetic_demo"].as_boolean().is_(True))
+        ),
     )
 
 
