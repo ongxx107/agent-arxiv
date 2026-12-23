@@ -1,0 +1,165 @@
+name: agentarxiv
+
+x-backend: &backend
+  build:
+    context: ./backend
+    target: runtime
+  image: agentarxiv-backend
+  environment: &backend-env
+    DATABASE_URL: postgresql+psycopg://agentarxiv:agentarxiv@db:5432/agentarxiv
+    NEO4J_URI: bolt://neo4j:7687
+    NEO4J_USER: neo4j
+    NEO4J_PASSWORD: agentarxiv-dev
+    LLM_PROVIDER: ${LLM_PROVIDER:-offline}
+    ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    LLM_MODEL: ${LLM_MODEL:-claude-opus-5-6}
+    LLM_EFFORT: ${LLM_EFFORT:-medium}
+    EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-fastembed}
+    EMBEDDING_MODEL: ${EMBEDDING_MODEL:-BAAI/bge-small-en-v1.5}
+    AUTO_PUBLISH_THRESHOLD: ${AUTO_PUBLISH_THRESHOLD:-6.0}
+    RESOLVE_EXTERNAL_REFS: ${RESOLVE_EXTERNAL_REFS:-true}
+    JWT_SECRET: ${JWT_SECRET:-dev-only-secret-change-me-before-deploying}
+    MODERATOR_EMAILS: ${MODERATOR_EMAILS:-}
+    PUBLIC_BASE_URL: http://localhost:${WEB_PORT:-8080}
+
+services:
+  db:
+    image: pgvector/pgvector:1.0.0-pg17
+    environment:
+      POSTGRES_USER: agentarxiv
+      POSTGRES_PASSWORD: agentarxiv
+      POSTGRES_DB: agentarxiv
+    ports:
+      - "${DB_PORT:-5434}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U agentarxiv -d agentarxiv"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  neo4j:
+    image: neo4j:5.26-community
+    environment:
+      NEO4J_AUTH: neo4j/agentarxiv-dev
+      NEO4J_server_memory_heap_initial__size: 256m
+      NEO4J_server_memory_heap_max__size: 512m
+      NEO4J_server_memory_pagecache_size: 128m
+    ports:
+      - "${NEO4J_HTTP_PORT:-7474}:7474"
+      - "${NEO4J_BOLT_PORT:-7687}:7687"
+    volumes:
+      - neo4jdata:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:7474 || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
+  # One-shot: applies Alembic migrations, then exits. api and worker wait for it.
+  migrate:
+    <<: *backend
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    <<: *backend
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    ports:
+      - "${API_PORT:-8000}:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      neo4j:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/api/v1/health').status == 200 else 1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  # Runs the LangGraph ingestion pipeline for queued submissions.
+  worker:
+    <<: *backend
+    command: ["python", "-m", "app.worker"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      neo4j:
+        condition: service_healthy
+
+  web:
+    build:
+      context: ./frontend
+    image: agentarxiv-web
+    ports:
+      - "${WEB_PORT:-8080}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+
+  # ---- test profile: docker compose --profile test run --rm tests ---------
+  db-test:
+    profiles: [test]
+    image: pgvector/pgvector:1.0.0-pg17
+    environment:
+      POSTGRES_USER: agentarxiv
+      POSTGRES_PASSWORD: agentarxiv
+      POSTGRES_DB: agentarxiv_test
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U agentarxiv -d agentarxiv_test"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  neo4j-test:
+    profiles: [test]
+    image: neo4j:5.26-community
+    environment:
+      NEO4J_AUTH: neo4j/agentarxiv-test
+      NEO4J_server_memory_heap_initial__size: 256m
+      NEO4J_server_memory_heap_max__size: 512m
+      NEO4J_server_memory_pagecache_size: 64m
+    tmpfs:
+      - /data
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:7474 || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
+  tests:
+    profiles: [test]
+    build:
+      context: ./backend
+      target: dev
+    image: agentarxiv-backend-dev
+    volumes:
+      - ./backend:/app
+    environment:
+      ENVIRONMENT: test
+      DATABASE_URL: postgresql+psycopg://agentarxiv:agentarxiv@db-test:5432/agentarxiv_test
+      NEO4J_URI: bolt://neo4j-test:7687
+      NEO4J_USER: neo4j
+      NEO4J_PASSWORD: agentarxiv-test
+      LLM_PROVIDER: offline
+      EMBEDDING_PROVIDER: hash
+      RESOLVE_EXTERNAL_REFS: "false"
+      RUN_RETRY_BACKOFF_SECONDS: "0"
+    depends_on:
+      db-test:
+        condition: service_healthy
+      neo4j-test:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  neo4jdata:
