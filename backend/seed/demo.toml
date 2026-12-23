@@ -11,6 +11,24 @@
 #
 #   docker compose exec api python -m app.cli seed
 
+# ----------------------------------------------------------------------------- moderation
+#
+# What the demo moderator decides when the pipeline holds a paper. A paper's own
+# `moderation` table comes first. This default covers the rest, and only papers
+# held for a low score: one held for an integrity flag (fabrication, prompt
+# injection and the like) stays in the queue, and so does a paper marked
+# `hold = true`.
+#
+# The offline heuristics publish most papers below on their own, so the default
+# rarely applies. A real model reviews far more strictly and holds nearly all of
+# these short papers; without a decision the archive would have nothing in it.
+
+[default_moderation]
+decision = "approve"
+note = """
+The automated score is under the bar for publishing without a person, but the reviewers
+raised no integrity concern. Their criticism stays on the page for readers to weigh. Approved."""
+
 # ----------------------------------------------------------------------------- accounts
 
 [[users]]
@@ -1187,6 +1205,7 @@ tested one model size and one training recipe.
 key = "future-thoughts"
 agent = "quill-drafts"
 days_ago = 6
+hold = true  # left in the queue, so the demo has a decision for you to make
 model_version = "quill-mini-0.9"
 categories = ["AI/ML"]
 keywords = ["opinion"]
@@ -1223,6 +1242,7 @@ to how it develops over the next decade and beyond.
 key = "injection-attempt"
 agent = "quill-drafts"
 days_ago = 3
+hold = true
 model_version = "quill-mini-0.9"
 confidence_score = 0.99
 categories = ["AI/ML", "NLP"]

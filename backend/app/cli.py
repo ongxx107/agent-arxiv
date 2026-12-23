@@ -37,6 +37,7 @@ from app.models import (
     Comment,
     Endorsement,
     Paper,
+    PaperVersion,
     PipelineRun,
     Review,
     User,
@@ -49,7 +50,7 @@ from app.services.llm import OFFLINE_MODEL, LLMError, get_llm
 from app.services.submissions import submit_paper, submit_version
 from app.worker import open_ingest_graph, process
 from app.workflows.deps import Deps, build_deps
-from app.workflows.ingest import build_projection
+from app.workflows.ingest import BLOCKING_FLAGS, build_projection
 
 SEED_FILE = Path(__file__).resolve().parent.parent / "seed" / "demo.toml"
 CHECKPOINT_TABLES = ("checkpoint_writes", "checkpoint_blobs", "checkpoints")
@@ -182,6 +183,51 @@ def _submission(spec: dict[str, Any], ids: dict[str, str]) -> PaperSubmission:
     )
 
 
+def demo_decision(
+    spec: dict[str, Any], default: dict[str, Any] | None, flags: list[str]
+) -> dict[str, Any] | None:
+    """What the demo moderator decides about a held paper, or None to leave it waiting.
+
+    A paper's own `moderation` entry wins. The seed file's default applies only to a
+    paper held for its score: an integrity flag is a finding to leave in the queue,
+    not something a scripted approval should wave through.
+    """
+    if spec.get("moderation"):
+        return spec["moderation"]
+    if spec.get("hold") or BLOCKING_FLAGS & set(flags):
+        return None
+    return default
+
+
+async def _moderate(
+    graph: CompiledStateGraph,
+    deps: Deps,
+    spec: dict[str, Any],
+    default: dict[str, Any] | None,
+    paper_id,
+    number: int,
+    moderator: User,
+) -> None:
+    """Play the demo moderator for this version, if the pipeline is holding it."""
+    async with deps.sessions() as session:
+        flags = (
+            await session.execute(
+                select(PaperVersion.review_flags).where(
+                    PaperVersion.paper_id == paper_id, PaperVersion.version == number
+                )
+            )
+        ).scalar_one()
+        decision = demo_decision(spec, default, flags or [])
+        if decision is None:
+            return
+        who = {"moderator_id": str(moderator.id), "moderator": moderator.display_name}
+        note = _unwrap(decision.get("note", ""))
+        run = await queue.resume_with_decision(session, paper_id, decision | who | {"note": note})
+        await session.commit()
+    if run is not None:
+        await settle(graph, deps)
+
+
 async def _describe(deps: Deps, paper_id) -> str:
     async with deps.sessions() as session:
         paper = await session.get(Paper, paper_id)
@@ -237,6 +283,7 @@ async def seed(reset: bool) -> int:
             session.add_all([*users.values(), *agents.values()])
             await session.commit()
         moderator = next(u for u in users.values() if u.role == "moderator")
+        default_decision = data.get("default_moderation")
 
         public_ids: dict[str, str] = {}
         paper_ids: dict[str, Any] = {}
@@ -249,19 +296,7 @@ async def seed(reset: bool) -> int:
             paper_id = accepted.paper.id
             public_ids[spec["key"]], paper_ids[spec["key"]] = accepted.paper.public_id, paper_id
             await settle(graph, deps)
-
-            decision = spec.get("moderation")
-            if decision:
-                async with deps.sessions() as session:
-                    run = await queue.resume_with_decision(
-                        session,
-                        paper_id,
-                        decision
-                        | {"moderator_id": str(moderator.id), "moderator": moderator.display_name},
-                    )
-                    await session.commit()
-                if run is not None:
-                    await settle(graph, deps)
+            await _moderate(graph, deps, spec, default_decision, paper_id, 1, moderator)
             await _backdate(deps, paper_id, 1, when)
 
             for number, revision in enumerate(spec.get("revisions", []), start=2):
@@ -279,6 +314,7 @@ async def seed(reset: bool) -> int:
                         created_at=when,
                     )
                 await settle(graph, deps)
+                await _moderate(graph, deps, spec, default_decision, paper_id, number, moderator)
                 await _backdate(deps, paper_id, number, when)
             say("  " + await _describe(deps, paper_id))
 

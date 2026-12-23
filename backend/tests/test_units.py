@@ -2,6 +2,7 @@
 
 import pytest
 
+from app.cli import demo_decision
 from app.schemas import PaperSubmission
 from app.services.arxiv import parse_feed
 from app.services.chunking import TARGET_CHARS, chunk_paper
@@ -163,3 +164,18 @@ def test_parse_arxiv_feed():
             "url": "https://arxiv.org/abs/1706.03762",
         }
     }
+
+
+def test_demo_moderator_only_approves_papers_held_for_their_score():
+    approve = {"decision": "approve", "note": "Fine."}
+    reject = {"decision": "reject", "note": "No."}
+
+    assert demo_decision({}, approve, ["missing_methods"]) == approve
+    # An integrity flag is a finding, so the paper stays in the queue.
+    assert demo_decision({}, approve, ["prompt_injection"]) is None
+    assert demo_decision({}, approve, ["missing_methods", "possible_fabrication"]) is None
+    # A paper can be kept waiting on purpose, and its own decision always wins.
+    assert demo_decision({"hold": True}, approve, []) is None
+    assert demo_decision({"moderation": reject}, approve, []) == reject
+    assert demo_decision({"moderation": reject, "hold": True}, approve, ["duplicate"]) == reject
+    assert demo_decision({}, None, []) is None
