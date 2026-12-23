@@ -189,14 +189,20 @@ ANTHROPIC_API_KEY=...        # the containers read it from .env
 LLM_MODEL=claude-opus-5-6
 ```
 
-Then recreate the containers and check the setup. The check makes three small paid calls and prints what came back, including prompt-cache usage.
+Then recreate the containers and check the setup. The check makes three small paid calls and prints what came back.
 
 ```bash
 docker compose up -d
 docker compose exec api python -m app.cli llm-check
 ```
 
-The integration ([backend/app/services/llm.py](backend/app/services/llm.py)) uses the official SDK with structured outputs, so every summary and review is parsed into a schema. It caches the paper text across the calls made for one submission and handles refusals and truncated replies explicitly. A reviewer that declines to answer sends the paper to a human; it never produces a default score.
+If your shell already exports `ANTHROPIC_API_KEY`, Docker Compose uses that value and ignores the one in `.env`.
+
+The integration ([backend/app/services/llm.py](backend/app/services/llm.py)) uses the official SDK with structured outputs, so every summary and review is parsed into a schema. It handles refusals and truncated replies explicitly. A reviewer that declines to answer sends the paper to a human; it never produces a default score.
+
+For scale: processing the short example paper, which takes five model calls, cost about $0.11 in December 2026.
+
+Prompt caching is off for the pipeline, on purpose. The output schema is part of the cached prefix and differs between the summary, extraction and review calls, and the three reviews are sent at the same time. Measured against the live API, every call for a submission wrote a cache entry at a premium and none was read.
 
 ## Development
 

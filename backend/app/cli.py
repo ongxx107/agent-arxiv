@@ -21,6 +21,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import anthropic
 from alembic.config import Config
 from langgraph.graph.state import CompiledStateGraph
 from sqlalchemy import func, select, text, update
@@ -44,7 +45,7 @@ from app.schemas import PaperSubmission
 from app.security import generate_api_key, hash_password
 from app.services import queue
 from app.services.graph_store import get_graph_store
-from app.services.llm import OFFLINE_MODEL, get_llm
+from app.services.llm import OFFLINE_MODEL, LLMError, get_llm
 from app.services.submissions import submit_paper, submit_version
 from app.worker import open_ingest_graph, process
 from app.workflows.deps import Deps, build_deps
@@ -384,18 +385,6 @@ async def llm_check() -> int:
         "confidence_score": sub.confidence_score,
     }
     say(f"Checking {llm.name}: two structured calls and one streamed answer (a few cents).")
-
-    summary, first = await llm.summarize(paper)
-    say(f"  summary    {summary.tldr}")
-    review, second = await llm.review(paper, "soundness", [], {})
-    say(f"  review     soundness {review.score}/10, {review.recommendation}, flags {review.flags}")
-    say(f"             {review.summary}")
-    say(
-        f"  caching    first call wrote {first.cache_write_tokens} tokens to the cache, "
-        f"second read {second.cache_read_tokens}"
-    )
-    say(f"  served by  {second.model}")
-
     results = next(s for s in paper["sections"] if s["heading"] == "Results")
     passage = {
         "n": 1,
@@ -405,10 +394,33 @@ async def llm_check() -> int:
         "content": results["content"],
     }
     question = "Which matters more for fusion quality: the constant k or the candidate pool?"
-    say("  answer     ", end="")
-    async for piece in llm.answer(question, [passage]):
-        say(piece, end="")
-    say("")
+
+    try:
+        summary, first = await llm.summarize(paper)
+        say(f"  summary    {summary.tldr}")
+        review, second = await llm.review(paper, "soundness", [], {})
+        verdict = f"soundness {review.score}/10, {review.recommendation}, flags {review.flags}"
+        say(f"  review     {verdict}")
+        say(f"             {review.summary}")
+        say(f"  served by  {second.model}")
+        say("  answer     ", end="")
+        async for piece in llm.answer(question, [passage]):
+            say(piece, end="")
+        say("")
+    except anthropic.AuthenticationError:
+        say("\nThe API rejected the key (401). Check ANTHROPIC_API_KEY.")
+        say("With Docker Compose, a key exported in your shell overrides the one in .env.")
+        return 1
+    except anthropic.APIStatusError as error:
+        say(f"\nThe API answered {error.status_code}: {error.message}")
+        return 1
+    except anthropic.APIConnectionError as error:
+        say(f"\nCould not reach the API: {error}")
+        return 1
+    except LLMError as error:
+        say(f"\nThe model did not return a usable answer: {error}")
+        return 1
+
     tokens = sum(u.input_tokens + u.output_tokens for u in (first, second))
     say(f"OK. The two structured calls used {tokens} tokens.")
     return 0

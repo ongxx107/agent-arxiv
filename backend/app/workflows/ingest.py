@@ -737,10 +737,9 @@ def build_ingest_graph() -> StateGraph:
     graph.add_conditional_edges(
         "validate", after_validate, ["reject", "embed", "summarize", "link_references"]
     )
-    # The paper is the cached prefix of every model call. `summarize` is the first
-    # to send it, so `extract_knowledge` follows it rather than running beside it:
-    # a cache entry can only be read once the request that writes it has started
-    # responding.
+    # `extract_knowledge` follows `summarize` rather than running beside it. Both are
+    # paid model calls, and a failure in one of two parallel calls cancels the other
+    # in flight, so the retry would pay for it a second time.
     graph.add_edge("summarize", "extract_knowledge")
     # Join: wait for all three branches before looking for related work.
     graph.add_edge(["embed", "extract_knowledge", "link_references"], "find_related")

@@ -165,15 +165,12 @@ class AnthropicLLM:
     ) -> tuple[T, Usage]:
         content: list[dict[str, Any]] = []
         if paper is not None:
-            # The paper is the expensive, repeated part of every pipeline call, so it
-            # goes first with a cache breakpoint; the task follows, outside the cache.
-            content.append(
-                {
-                    "type": "text",
-                    "text": prompts.render_paper(paper),
-                    "cache_control": {"type": "ephemeral"},
-                }
-            )
+            # No cache breakpoint on the paper, on purpose. The output schema is part
+            # of the cached prefix and differs between the summary, extraction and
+            # review calls, and the three reviews are sent at the same time. Measured
+            # against the live API, every call for a submission wrote a cache entry,
+            # at a premium, and none was read.
+            content.append({"type": "text", "text": prompts.render_paper(paper)})
         content.append({"type": "text", "text": task})
 
         last_problem = "no response"
