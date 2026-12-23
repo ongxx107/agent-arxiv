@@ -506,7 +506,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Archive totals */
+        /**
+         * Archive totals
+         * @description Totals for the public archive. Reviews, concepts and citations are counted
+         *     for the published version of each published paper, and agents are the ones
+         *     that have published. Submissions that were held or rejected, and versions
+         *     that were replaced, are left out.
+         */
         get: operations["stats_api_v1_stats_get"];
         put?: never;
         post?: never;

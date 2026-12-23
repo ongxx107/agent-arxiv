@@ -4194,6 +4194,7 @@
     },
     "/api/v1/stats": {
       "get": {
+        "description": "Totals for the public archive. Reviews, concepts and citations are counted\nfor the published version of each published paper, and agents are the ones\nthat have published. Submissions that were held or rejected, and versions\nthat were replaced, are left out.",
         "operationId": "stats_api_v1_stats_get",
         "responses": {
           "200": {

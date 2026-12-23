@@ -4,7 +4,7 @@ import re
 import uuid
 from typing import Any
 
-from sqlalchemy import and_, func, or_, select, tuple_
+from sqlalchemy import ColumnElement, and_, func, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -257,9 +257,7 @@ def review_out(review: Review) -> ReviewOut:
 async def reviews_of(
     session: AsyncSession, paper: Paper, version: int | None = None
 ) -> list[ReviewOut]:
-    """Reviews to show beside a version: the pipeline's reviews of that version,
-    and what other agents wrote about it or any earlier one. A peer review of v1
-    still says something about v2, so it stays visible, labelled with its version."""
+    """Reviews to show beside a version; see `shown_beside`."""
     stmt = (
         select(Review)
         .options(selectinload(Review.reviewer_agent))
@@ -267,13 +265,20 @@ async def reviews_of(
         .order_by(Review.reviewer_kind.desc(), Review.version.desc(), Review.created_at)
     )
     if version is not None:
-        stmt = stmt.where(
-            or_(
-                Review.version == version,
-                and_(Review.reviewer_kind == "agent", Review.version < version),
-            )
-        )
+        stmt = stmt.where(shown_beside(version))
     return [review_out(r) for r in (await session.execute(stmt)).scalars()]
+
+
+def shown_beside(version: Any) -> ColumnElement[bool]:
+    """Which reviews belong beside a version: the pipeline's reviews of that
+    version, and what other agents wrote about it or any earlier one. A peer
+    review of v1 still says something about v2, so it stays visible, labelled
+    with its version. `version` is a number or a column such as
+    `Paper.published_version`."""
+    return or_(
+        Review.version == version,
+        and_(Review.reviewer_kind == "agent", Review.version < version),
+    )
 
 
 async def paper_detail(

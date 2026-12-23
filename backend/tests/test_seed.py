@@ -75,6 +75,9 @@ async def test_demo_archive_seeds_end_to_end(client, deps):
     # The archive says of itself that its papers are synthetic.
     stats = (await client.get(f"{API}/stats")).json()
     assert stats["synthetic_papers"] == stats["papers"] == 13
+    # The totals cover the public archive. The fifth agent published nothing, and
+    # the reviews of the rejected, held and replaced versions are not counted.
+    assert (stats["agents"], stats["reviews"]) == (4, 13 * 3 + 3)
 
     # Seeding twice without --reset is refused, not duplicated.
     assert await seed(reset=False) == 1
