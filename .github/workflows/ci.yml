@@ -52,6 +52,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # Build first. When the image is missing, `run` builds it and prints the
+      # build log to stdout, which would end up in the snapshot compared below.
+      - name: Build the test images
+        run: docker compose --profile test build tests web-tests
+
       # The frontend's types are generated from a committed OpenAPI snapshot.
       # Both halves are checked: the snapshot against the API, the types against the snapshot.
       - name: OpenAPI snapshot matches the API

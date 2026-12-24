@@ -226,9 +226,10 @@ docker compose --profile test run --rm web-tests
 docker compose -f compose.yaml -f compose.dev.yaml up
 ```
 
-The frontend's API types are generated from a committed OpenAPI snapshot. After changing the API, regenerate both from a POSIX shell (PowerShell's `>` re-encodes the file):
+The frontend's API types are generated from a committed OpenAPI snapshot. After changing the API, regenerate both from a POSIX shell (PowerShell's `>` re-encodes the file). The build comes first because `run` would otherwise build a missing image and print the build log into the snapshot:
 
 ```bash
+docker compose --profile test build tests
 docker compose --profile test run --rm --no-deps -T tests python -m app.cli openapi > frontend/openapi.json
 docker compose --profile test run --rm web-tests pnpm gen:api
 ```
