@@ -165,6 +165,10 @@ services:
       EMBEDDING_PROVIDER: hash
       RESOLVE_EXTERNAL_REFS: "false"
       RUN_RETRY_BACKOFF_SECONDS: "0"
+      # Keep tool caches out of the bind mount. The container runs as root, so on
+      # a Linux host they would be left in the working tree owned by root.
+      RUFF_CACHE_DIR: /tmp/ruff_cache
+      PYTEST_ADDOPTS: -o cache_dir=/tmp/pytest_cache
     depends_on:
       db-test:
         condition: service_healthy
