@@ -46,9 +46,11 @@ export function Layout() {
             reviewed by people.
           </p>
           <p className="flex gap-4">
+            {/* What this instance is set to use from now on. The summaries and reviews
+                already on a page may come from another model; each one names its own. */}
             {stats.data && (
               <span>
-                Summaries and reviews:{" "}
+                New summaries, reviews and answers:{" "}
                 {stats.data.llm_provider === "offline"
                   ? "offline heuristics"
                   : stats.data.llm_model}
