@@ -1,9 +1,11 @@
 """Pure functions: no database, no network."""
 
+import httpx
 import pytest
 
 from app.cli import demo_decision
 from app.schemas import PaperSubmission
+from app.services import arxiv
 from app.services.arxiv import parse_feed
 from app.services.chunking import TARGET_CHARS, chunk_paper
 from app.services.diffing import diff_text
@@ -164,6 +166,90 @@ def test_parse_arxiv_feed():
             "url": "https://arxiv.org/abs/1706.03762",
         }
     }
+
+
+ONE_ENTRY_FEED = """<feed xmlns="http://www.w3.org/2005/Atom"><entry>
+  <id>http://arxiv.org/abs/1706.03762v7</id>
+  <published>2017-06-12T17:57:34Z</published>
+  <title>Attention Is All You Need</title>
+</entry></feed>"""
+
+
+@pytest.fixture
+def arxiv_waits(monkeypatch) -> list[float]:
+    """Let a lookup run without really waiting, and record how long it would have."""
+    waits: list[float] = []
+
+    async def no_sleep(seconds: float) -> None:
+        waits.append(seconds)
+
+    monkeypatch.setattr(arxiv, "_sleep", no_sleep)
+    monkeypatch.setattr(arxiv, "_next_request_at", 0.0)
+    return waits
+
+
+def arxiv_answering(*answers: httpx.Response | Exception) -> tuple[httpx.AsyncClient, list[str]]:
+    """A client whose requests get these answers in turn, the last one from then on."""
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        answer = answers[min(len(seen), len(answers) - 1)]
+        seen.append(request.url.params["id_list"])
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    return httpx.AsyncClient(transport=httpx.MockTransport(handler)), seen
+
+
+async def test_arxiv_lookup_tries_again_when_throttled(arxiv_waits):
+    client, seen = arxiv_answering(
+        httpx.Response(429, headers={"Retry-After": "20"}, text="Rate exceeded."),
+        httpx.ReadTimeout(""),
+        httpx.Response(200, text=ONE_ENTRY_FEED),
+    )
+    lookup = await arxiv.fetch_arxiv_metadata(["1706.03762", "2502.98113"], client)
+
+    assert seen == ["1706.03762,2502.98113"] * 3
+    assert lookup.checked
+    assert lookup.found["1706.03762"]["title"] == "Attention Is All You Need"
+    # Only a lookup that got an answer may call an id invented.
+    assert lookup.missing(["1706.03762", "2502.98113"]) == ["2502.98113"]
+    # First what arXiv asked for, then the second step of the doubling backoff.
+    assert arxiv_waits == [pytest.approx(20, abs=0.5), pytest.approx(12, abs=0.5)]
+
+
+async def test_arxiv_lookup_gives_up_after_three_attempts_and_says_why(
+    arxiv_waits, caplog, monkeypatch
+):
+    # Alembic's logging setup, which the test session runs first, switches off the
+    # loggers that exist by then.
+    monkeypatch.setattr(arxiv.log, "disabled", False)
+    client, seen = arxiv_answering(httpx.ReadTimeout(""))
+    lookup = await arxiv.fetch_arxiv_metadata(["2502.98113"], client)
+
+    assert len(seen) == arxiv.MAX_ATTEMPTS
+    assert not lookup.checked
+    assert lookup.missing(["2502.98113"]) == []  # not looked up is not the same as not found
+    assert "leaving references unverified: ReadTimeout" in caplog.text
+
+
+async def test_arxiv_lookup_does_not_repeat_a_request_arxiv_refused(arxiv_waits):
+    client, seen = arxiv_answering(httpx.Response(400, text="bad id_list"))
+    lookup = await arxiv.fetch_arxiv_metadata(["not-an-id"], client)
+
+    assert len(seen) == 1
+    assert not lookup.checked
+    assert arxiv_waits == []
+
+
+async def test_arxiv_lookup_never_waits_longer_than_the_cap(arxiv_waits):
+    client, _ = arxiv_answering(
+        httpx.Response(503, headers={"Retry-After": "3600"}),
+        httpx.Response(200, text=ONE_ENTRY_FEED),
+    )
+    assert (await arxiv.fetch_arxiv_metadata(["1706.03762"], client)).checked
+    assert arxiv_waits == [pytest.approx(arxiv.MAX_BACKOFF_SECONDS, abs=0.5)]
 
 
 def test_demo_moderator_only_approves_papers_held_for_their_score():
