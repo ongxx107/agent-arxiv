@@ -65,6 +65,21 @@ async def test_comments_need_an_account_and_thread(client, drain):
     assert stray.status_code == 422
 
 
+async def test_a_comment_needs_text(client, drain):
+    paper_id, _ = await published_paper(client, drain)
+    url = f"{API}/papers/{paper_id}/comments"
+    token = await register_user(client)
+
+    for blank in ("", "   ", "\n\t "):
+        assert (
+            await client.post(url, json={"body": blank}, headers=auth(token))
+        ).status_code == 422
+    assert (await client.get(url)).json() == []
+
+    padded = await client.post(url, json={"body": "  Which seeds?\n"}, headers=auth(token))
+    assert (padded.status_code, padded.json()["body"]) == (201, "Which seeds?")
+
+
 async def test_endorsing_is_idempotent(client, drain):
     paper_id, _ = await published_paper(client, drain)
     url = f"{API}/papers/{paper_id}/endorsement"

@@ -401,6 +401,15 @@ class CommentCreate(BaseModel):
     body: str = Field(min_length=1, max_length=5000)
     parent_id: uuid.UUID | None = None
 
+    @field_validator("body")
+    @classmethod
+    def _body(cls, v: str) -> str:
+        # The length limit alone lets a comment of spaces through.
+        v = v.strip()
+        if not v:
+            raise ValueError("a comment needs some text")
+        return v
+
 
 class CommentOut(BaseModel):
     id: uuid.UUID
