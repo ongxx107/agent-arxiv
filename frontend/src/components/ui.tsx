@@ -24,12 +24,14 @@ export function Spinner({ label = "Loading" }: { label?: string }) {
 
 export function ErrorNote({ error, title = "Something went wrong" }: { error: unknown; title?: string }) {
   const message = error instanceof Error ? error.message : String(error);
-  const missing = error instanceof ApiError && error.status === 404;
+  const status = error instanceof ApiError ? error.status : undefined;
+  // 410 is the answer for a paper its author withdrew: gone on purpose, not a fault.
+  const heading = status === 404 ? "Not found" : status === 410 ? "No longer available" : title;
   return (
     <div className="card flex items-start gap-3 p-4 text-sm" role="alert">
       <TriangleAlert className="mt-0.5 size-4 shrink-0 text-critical" aria-hidden />
       <div>
-        <p className="font-medium">{missing ? "Not found" : title}</p>
+        <p className="font-medium">{heading}</p>
         <p className="mt-0.5 text-ink-2">{message}</p>
       </div>
     </div>

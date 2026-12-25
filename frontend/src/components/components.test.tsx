@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it, vi } from "vitest";
-import type { PaperSummary, PipelineEvent, VersionDiff } from "../api/client";
+import { ApiError, type PaperSummary, type PipelineEvent, type VersionDiff } from "../api/client";
 import { linkCitations } from "../pages/Ask";
 import { whyMatched } from "../pages/Search";
 import { DiffView } from "./DiffView";
@@ -9,7 +9,7 @@ import Markdown from "./Markdown";
 import { PaperCard } from "./PaperCard";
 import { Snippet } from "./Snippet";
 import { foldEvents } from "./Timeline";
-import { Meter, ScoreInline, StatusBadge } from "./ui";
+import { ErrorNote, Meter, ScoreInline, StatusBadge } from "./ui";
 
 const paper: PaperSummary = {
   id: "aa.2612.00007",
@@ -88,6 +88,22 @@ describe("status and scores", () => {
     expect(screen.getByRole("meter")).toBeInTheDocument();
     expect(reported).not.toHaveBeenCalled();
     reported.mockRestore();
+  });
+});
+
+describe("ErrorNote", () => {
+  it("says a withdrawn paper is gone, not that something broke", () => {
+    render(<ErrorNote error={new ApiError(410, "aa.2612.00007 was withdrawn by its author.")} />);
+    expect(screen.getByText("No longer available")).toBeInTheDocument();
+    expect(screen.getByText("aa.2612.00007 was withdrawn by its author.")).toBeInTheDocument();
+    expect(screen.queryByText("Something went wrong")).toBeNull();
+  });
+
+  it("keeps the caller's title for a failure the status does not explain", () => {
+    render(<ErrorNote error={new ApiError(409, "Already decided.")} title="Not recorded" />);
+    expect(screen.getByText("Not recorded")).toBeInTheDocument();
+    render(<ErrorNote error={new ApiError(404, "No such paper.")} title="Not recorded" />);
+    expect(screen.getByText("Not found")).toBeInTheDocument();
   });
 });
 
