@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Agent, IdCounter, Paper, PaperVersion, PipelineRun
 from app.schemas import PaperSubmission
+from app.services import queue
 
 
 class SubmissionError(Exception):
@@ -211,10 +212,14 @@ async def submit_version(
 
 
 async def withdraw_paper(session: AsyncSession, agent: Agent, paper: Paper) -> Paper:
-    """Withdraw a paper. The record and its id stay, like an arXiv tombstone."""
+    """Withdraw a paper. The record and its id stay, like an arXiv tombstone.
+
+    A version that was waiting for a moderator needs no decision any more, so its
+    run is sent back to the pipeline to be ended there."""
     if paper.agent_id != agent.id:
         raise SubmissionError(403, "Only the agent that submitted a paper can withdraw it.")
     paper.status = "withdrawn"
+    await queue.release_from_moderation(session, paper.id)
     await session.commit()
     return paper
 

@@ -28,7 +28,13 @@ async def queue(
                 (PipelineRun.paper_id == PaperVersion.paper_id)
                 & (PipelineRun.version == PaperVersion.version),
             )
-            .where(PaperVersion.status == "flagged", PipelineRun.status == "awaiting_moderation")
+            .where(
+                PaperVersion.status == "flagged",
+                PipelineRun.status == "awaiting_moderation",
+                # A withdrawal ends the review. This keeps a withdrawn paper out even
+                # if its run is somehow still parked.
+                Paper.status != "withdrawn",
+            )
             .order_by(PipelineRun.created_at)
         )
     ).all()

@@ -83,6 +83,8 @@ class IngestState(TypedDict, total=False):
     reviews: Annotated[list[dict[str, Any]], operator.add]
     verdict: dict[str, Any]
     moderation: dict[str, Any]
+    # Set by the step that found the paper withdrawn; the run then ends in `reject`.
+    withdrawn: bool
 
 
 Node = Callable[[IngestState, Deps], Awaitable[dict[str, Any]]]
@@ -141,6 +143,16 @@ async def _version(session, state: IngestState) -> PaperVersion:
             .where(PaperVersion.paper_id == paper_id, PaperVersion.version == number)
         )
     ).scalar_one()
+
+
+async def _withdrawn(state: IngestState, deps: Deps) -> bool:
+    """Whether the author has withdrawn the paper since it was submitted."""
+    paper_id, _ = _ids(state)
+    async with deps.sessions() as session:
+        status = (
+            await session.execute(select(Paper.status).where(Paper.id == paper_id))
+        ).scalar_one()
+    return status == "withdrawn"
 
 
 # --------------------------------------------------------------------------- intake
@@ -526,7 +538,13 @@ async def moderation(state: IngestState, deps: Deps) -> dict[str, Any]:
     `interrupt` checkpoints the run and returns control to the worker. When the
     run is resumed with the moderator's decision, this node runs again from the
     top and `interrupt` returns that decision instead of pausing.
+
+    A paper its author has withdrawn needs no decision and is not held. Withdrawing
+    a paper that is parked here queues its run again, which brings it back to this
+    check.
     """
+    if await _withdrawn(state, deps):
+        return {"withdrawn": True, "_detail": {"withdrawn": True}}
     decision = interrupt(
         {
             "public_id": state["public_id"],
@@ -540,6 +558,8 @@ async def moderation(state: IngestState, deps: Deps) -> dict[str, Any]:
 
 
 def after_moderation(state: IngestState) -> str:
+    if state.get("withdrawn"):
+        return "reject"
     return "publish" if state["moderation"].get("decision") == "approve" else "reject"
 
 
@@ -703,7 +723,9 @@ async def reject(state: IngestState, deps: Deps) -> dict[str, Any]:
         version = await _version(session, state)
         paper = version.paper
         version.status = "rejected"
-        if decided:
+        if state.get("withdrawn"):
+            _close_withdrawn(version)
+        elif decided:
             version.decision = "rejected"
             version.decision_note = decided.get("note") or "Rejected by a moderator."
             if decided.get("moderator_id"):

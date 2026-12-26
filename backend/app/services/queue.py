@@ -124,6 +124,19 @@ async def resume_with_decision(
     return run
 
 
+async def release_from_moderation(session: AsyncSession, paper_id: uuid.UUID) -> int:
+    """Put every run paused on this paper back on the queue with no decision, and
+    return how many there were. For a paper withdrawn while it was held: the
+    moderation step runs again, sees the withdrawal and ends the run. The caller
+    commits."""
+    released = await session.execute(
+        update(PipelineRun)
+        .where(PipelineRun.paper_id == paper_id, PipelineRun.status == "awaiting_moderation")
+        .values(status="queued", attempts=0)
+    )
+    return released.rowcount
+
+
 async def latest_run(
     session: AsyncSession, paper_id: uuid.UUID, version: int
 ) -> PipelineRun | None:

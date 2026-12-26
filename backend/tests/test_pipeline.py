@@ -3,9 +3,9 @@
 from collections import Counter
 from dataclasses import replace
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
-from app.models import PaperChunk, PipelineRun
+from app.models import Paper, PaperChunk, PipelineRun
 from app.services.arxiv import ArxivLookup
 from app.services.llm import OfflineLLM
 from tests.factories import (
@@ -156,6 +156,41 @@ async def held_paper(client, drain) -> tuple[str, str, dict]:
     return key, moderator, accepted
 
 
+async def moderation_queue(client, moderator: str) -> list[str]:
+    queued = (await client.get(f"{API}/moderation/queue", headers=auth(moderator))).json()
+    return [item["paper"]["id"] for item in queued]
+
+
+async def test_withdrawing_a_held_paper_ends_its_review(client, drain):
+    key, moderator, accepted = await held_paper(client, drain)
+    assert await moderation_queue(client, moderator) == [accepted["id"]]
+
+    withdrawn = await client.delete(f"{API}/papers/{accepted['id']}", headers=auth(key))
+    assert withdrawn.status_code == 204
+    # Out of the queue at once, before a worker has looked at the run again.
+    assert await moderation_queue(client, moderator) == []
+    assert await drain() == 1  # the parked run, taken to its end
+
+    status = (await client.get(accepted["links"]["status"], headers=auth(key))).json()
+    assert (status["run_status"], status["version_status"]) == ("completed", "withdrawn")
+    steps = completed_steps(status)
+    assert steps[-2:] == ["moderation", "reject"]
+    assert Counter(steps)["review:soundness"] == 1  # nothing before the pause ran again
+    # The record says what happened: nobody rejected this version.
+    mine = (await client.get(accepted["links"]["self"], headers=auth(key))).json()
+    assert (mine["status"], mine["decision"]) == ("withdrawn", "withdrawn")
+    assert mine["decision_note"] == WITHDRAWN_NOTE
+
+    # Nothing is left for a moderator to decide.
+    late = await client.post(
+        f"{API}/moderation/{accepted['id']}/decision",
+        json={"decision": "approve"},
+        headers=auth(moderator),
+    )
+    assert late.status_code == 409
+    assert await drain() == 0
+
+
 async def test_withdrawal_overtakes_a_decision_not_yet_applied(client, drain):
     key, moderator, accepted = await held_paper(client, drain)
     decision = await client.post(
@@ -172,6 +207,18 @@ async def test_withdrawal_overtakes_a_decision_not_yet_applied(client, drain):
     mine = (await client.get(accepted["links"]["self"], headers=auth(key))).json()
     assert (mine["status"], mine["version_status"]) == ("withdrawn", "withdrawn")
     assert mine["decision_note"] == WITHDRAWN_NOTE
+
+
+async def test_queue_leaves_out_a_withdrawn_paper_whose_run_is_still_parked(client, drain, deps):
+    key, moderator, accepted = await held_paper(client, drain)
+    # Withdrawn behind the pipeline's back, so the run stays parked.
+    async with deps.sessions() as session:
+        await session.execute(update(Paper).values(status="withdrawn"))
+        await session.commit()
+
+    assert await moderation_queue(client, moderator) == []
+    status = (await client.get(accepted["links"]["status"], headers=auth(key))).json()
+    assert status["run_status"] == "awaiting_moderation"
 
 
 async def test_prompt_injection_is_flagged_even_when_the_paper_scores_well(client, drain):

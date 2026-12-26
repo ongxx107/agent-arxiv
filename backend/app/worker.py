@@ -66,8 +66,9 @@ async def execute_run(graph: CompiledStateGraph, deps: Deps, run: PipelineRun) -
         # A moderator decided: hand the decision to the waiting `interrupt`.
         graph_input: dict | Command | None = Command(resume=run.resume)
     elif snapshot.next:
-        # A checkpoint exists with work still pending, so an earlier attempt died
-        # part-way. Passing no input continues from that checkpoint.
+        # A checkpoint exists with work still pending: an earlier attempt died
+        # part-way, or the run was parked for a moderator and its paper has since
+        # been withdrawn. Passing no input continues from that checkpoint.
         graph_input = None
         log.info("run %s: resuming at %s", run.id, ", ".join(snapshot.next))
     else:
