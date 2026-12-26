@@ -186,6 +186,7 @@ async def test_ask_streams_steps_sources_and_a_cited_answer(client, drain):
     )
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/event-stream")
+    assert response.headers["cache-control"] == "no-cache"  # the stream's own, left as it is
     events = parse_sse(response.text)
     kinds = [kind for kind, _ in events]
 

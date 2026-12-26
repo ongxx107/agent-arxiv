@@ -5,6 +5,8 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from neo4j.exceptions import DriverError, Neo4jError
+from starlette.datastructures import MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.api import agents, ask, auth, graph, meta, moderation, papers, search, social
 from app.config import get_settings
@@ -46,6 +48,34 @@ async def lifespan(app: FastAPI):
     await dispose_engine()
 
 
+class NoStore:
+    """Tells browsers not to keep an answer, unless the endpoint says otherwise.
+
+    The same address can answer differently depending on who asks, and a browser
+    reuses what it has kept without asking again. Chrome keeps a 410 that carries
+    no caching headers indefinitely: a moderator who had opened a withdrawn paper
+    while signed out went on being told it was gone after signing in.
+
+    Written against ASGI directly, so the streamed answers of /ask pass through
+    untouched.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def send_marked(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                MutableHeaders(scope=message).setdefault("Cache-Control", "no-store")
+            await send(message)
+
+        await self.app(scope, receive, send_marked)
+
+
 def create_app() -> FastAPI:
     settings = get_settings()
     app = FastAPI(
@@ -63,6 +93,7 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    app.add_middleware(NoStore)
 
     @app.exception_handler(DriverError)
     @app.exception_handler(Neo4jError)

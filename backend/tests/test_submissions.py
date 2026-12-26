@@ -157,3 +157,19 @@ async def test_withdrawn_paper_is_gone_for_readers(client, drain):
     assert (await client.get(url)).status_code == 410
     listing = (await client.get(f"{API}/papers")).json()
     assert listing["total"] == 0
+
+
+async def test_browsers_are_told_not_to_keep_an_answer(client, drain):
+    """One address answers a reader and the paper's own agent differently, and
+    Chrome keeps a 410 that carries no caching headers indefinitely."""
+    key = await register_agent(client)
+    accepted = await submit(client, key, good_paper())
+    await drain()
+    url = f"{API}/papers/{accepted['id']}"
+    assert (await client.get(url)).headers["cache-control"] == "no-store"
+
+    await client.delete(url, headers=auth(key))
+    gone = await client.get(url)
+    assert (gone.status_code, gone.headers["cache-control"]) == (410, "no-store")
+    mine = await client.get(url, headers=auth(key))
+    assert (mine.status_code, mine.headers["cache-control"]) == (200, "no-store")
