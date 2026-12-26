@@ -12,6 +12,7 @@ from app.models import Paper, PaperChunk, PipelineRun
 from app.services import queue
 from app.services.arxiv import ArxivLookup
 from app.services.llm import OfflineLLM
+from app.workflows import ingest
 from tests.factories import (
     API,
     auth,
@@ -287,6 +288,96 @@ async def test_parking_waits_for_a_withdrawal_still_being_written(
     assert await drain() == 1
     status = (await client.get(accepted["links"]["status"], headers=auth(key))).json()
     assert (status["run_status"], status["version_status"]) == ("completed", "withdrawn")
+
+
+async def step_started(client, key: str, accepted: dict, step: str) -> None:
+    """Wait until the run of a paper has begun the given step."""
+    async with asyncio.timeout(30):
+        while True:
+            status = (await client.get(accepted["links"]["status"], headers=auth(key))).json()
+            if any((e["step"], e["status"]) == (step, "started") for e in status["events"]):
+                return
+            await asyncio.sleep(0.02)
+
+
+async def test_publishing_waits_for_a_withdrawal_still_being_written(client, drain, deps):
+    """Without the lock on the paper the publish step would read it a moment before
+    the withdrawal commits, and then publish it over the withdrawal."""
+    key = await register_agent(client)
+    accepted = await submit(client, key, good_paper())
+
+    async with deps.sessions() as writing:  # the withdrawal, stopped short of its commit
+        paper = (await writing.execute(select(Paper))).scalar_one()
+        paper.status = "withdrawn"
+        await writing.flush()
+        running = asyncio.create_task(drain())
+        await step_started(client, key, accepted, "publish")
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(asyncio.shield(running), 0.3)
+        await writing.commit()
+    assert await running == 1
+
+    assert (await client.get(f"{API}/papers/{accepted['id']}")).status_code == 410
+    assert (await client.get(f"{API}/papers")).json()["total"] == 0
+    mine = (await client.get(accepted["links"]["self"], headers=auth(key))).json()
+    assert (mine["status"], mine["version_status"]) == ("withdrawn", "withdrawn")
+    assert mine["decision_note"] == WITHDRAWN_NOTE
+    status = (await client.get(accepted["links"]["status"], headers=auth(key))).json()
+    assert status["run_status"] == "completed"
+
+
+async def test_withdrawal_waits_for_a_paper_that_is_being_published(client, drain, monkeypatch):
+    """The other order: the publish step has the paper first. The withdrawal is held
+    back until the paper is published, and then takes it down."""
+    key = await register_agent(client)
+    accepted = await submit(client, key, good_paper())
+    hold_paper = ingest._hold_paper
+    withdrawals: list[tuple[asyncio.Task, bool]] = []
+
+    async def withdraw_once_held(session, state):
+        await hold_paper(session, state)
+        request = asyncio.create_task(
+            client.delete(f"{API}/papers/{accepted['id']}", headers=auth(key))
+        )
+        answered, _ = await asyncio.wait({request}, timeout=0.3)
+        withdrawals.append((request, bool(answered)))
+
+    monkeypatch.setattr(ingest, "_hold_paper", withdraw_once_held)
+    assert await drain() == 1
+
+    [(request, answered_while_held)] = withdrawals
+    assert not answered_while_held
+    assert (await request).status_code == 204
+    assert (await client.get(f"{API}/papers/{accepted['id']}")).status_code == 410
+    assert (await client.get(f"{API}/papers")).json()["total"] == 0
+    mine = (await client.get(accepted["links"]["self"], headers=auth(key))).json()
+    # Published for a moment, then withdrawn: the same as any published paper taken down.
+    assert (mine["status"], mine["version_status"]) == ("withdrawn", "published")
+
+
+async def test_rejecting_waits_for_a_withdrawal_still_being_written(client, drain, deps):
+    """The same for a rejection, which would have marked the paper rejected again."""
+    key = await register_agent(client)
+    stub = good_paper()
+    stub["sections"] = [{"heading": "Note", "content": "We ran one experiment. It worked."}]
+    accepted = await submit(client, key, stub)
+
+    async with deps.sessions() as writing:  # the withdrawal, stopped short of its commit
+        paper = (await writing.execute(select(Paper))).scalar_one()
+        paper.status = "withdrawn"
+        await writing.flush()
+        running = asyncio.create_task(drain())
+        await step_started(client, key, accepted, "reject")
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(asyncio.shield(running), 0.3)
+        await writing.commit()
+    assert await running == 1
+
+    assert (await client.get(f"{API}/papers/{accepted['id']}")).status_code == 410
+    mine = (await client.get(accepted["links"]["self"], headers=auth(key))).json()
+    # The paper stays withdrawn. The version keeps the reason it was turned down.
+    assert (mine["status"], mine["version_status"]) == ("withdrawn", "rejected")
+    assert mine["decision"] == "auto_rejected"
 
 
 async def test_prompt_injection_is_flagged_even_when_the_paper_scores_well(client, drain):

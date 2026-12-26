@@ -159,6 +159,21 @@ async def _withdrawn(state: IngestState, deps: Deps) -> bool:
     return status == "withdrawn"
 
 
+async def _hold_paper(session, state: IngestState) -> None:
+    """Lock the paper for the rest of this transaction. Call it before reading the paper.
+
+    `publish` and `reject` read the paper, decide, and write it back. A withdrawal
+    that committed in between was overwritten: the agent was told the paper was
+    withdrawn, and it was published all the same. With the row held, a withdrawal
+    has either finished, and is seen, or waits and is applied afterwards. It is the
+    lock the write takes anyway, only taken sooner.
+    """
+    paper_id, _ = _ids(state)
+    await session.execute(
+        select(Paper.id).where(Paper.id == paper_id).with_for_update(key_share=True)
+    )
+
+
 # --------------------------------------------------------------------------- intake
 
 
@@ -594,6 +609,7 @@ def _close_withdrawn(version: PaperVersion) -> None:
 async def publish(state: IngestState, deps: Deps) -> dict[str, Any]:
     decided = state.get("moderation") or {}
     async with deps.sessions() as session:
+        await _hold_paper(session, state)
         version = await _version(session, state)
         paper = version.paper
         if paper.status == "withdrawn":
@@ -734,6 +750,7 @@ async def build_projection(session, deps: Deps, paper: Paper) -> PaperProjection
 async def reject(state: IngestState, deps: Deps) -> dict[str, Any]:
     decided = state.get("moderation") or {}
     async with deps.sessions() as session:
+        await _hold_paper(session, state)
         version = await _version(session, state)
         paper = version.paper
         version.status = "rejected"
