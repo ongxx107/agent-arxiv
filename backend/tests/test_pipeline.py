@@ -1,11 +1,15 @@
 """The ingestion workflow end to end, on the real checkpointer."""
 
+import asyncio
 from collections import Counter
 from dataclasses import replace
 
+import pytest
 from sqlalchemy import func, select, update
 
+from app import worker
 from app.models import Paper, PaperChunk, PipelineRun
+from app.services import queue
 from app.services.arxiv import ArxivLookup
 from app.services.llm import OfflineLLM
 from tests.factories import (
@@ -232,6 +236,57 @@ async def test_queue_leaves_out_a_withdrawn_paper_whose_run_is_still_parked(clie
     assert await moderation_queue(client, moderator) == []
     status = (await client.get(accepted["links"]["status"], headers=auth(key))).json()
     assert status["run_status"] == "awaiting_moderation"
+
+
+async def test_withdrawal_while_the_run_is_being_parked_still_ends_it(client, drain, monkeypatch):
+    """The moderation step has asked and paused; the worker has yet to park the run."""
+    key = await register_agent(client)
+    moderator = await register_user(client, "moderator@example.org", "Mod")
+    accepted = await submit(client, key, weak_paper())
+    reach_the_pause = worker.execute_run
+
+    async def withdraw_at_the_pause(graph, deps, run):
+        status = await reach_the_pause(graph, deps, run)
+        if status == "awaiting_moderation":
+            await client.delete(f"{API}/papers/{accepted['id']}", headers=auth(key))
+        return status
+
+    monkeypatch.setattr(worker, "execute_run", withdraw_at_the_pause)
+    assert await drain() == 2  # to the pause, then straight on to the end
+
+    status = (await client.get(accepted["links"]["status"], headers=auth(key))).json()
+    assert (status["run_status"], status["version_status"]) == ("completed", "withdrawn")
+    assert completed_steps(status)[-2:] == ["moderation", "reject"]
+    assert await moderation_queue(client, moderator) == []
+
+
+async def test_parking_waits_for_a_withdrawal_still_being_written(
+    client, drain, deps, ingest_graph
+):
+    """Without the lock on the paper the worker would park the run a moment before
+    the withdrawal commits, and nothing would release it again."""
+    key = await register_agent(client)
+    accepted = await submit(client, key, weak_paper())
+    async with deps.sessions() as session:
+        run = await queue.claim_run(session, "test-worker", 300)
+    assert await worker.execute_run(ingest_graph, deps, run) == "awaiting_moderation"
+
+    async with deps.sessions() as writing:  # the withdrawal, stopped short of its commit
+        paper = (await writing.execute(select(Paper))).scalar_one()
+        paper.status = "withdrawn"
+        await writing.flush()
+        assert await queue.release_from_moderation(writing, paper.id) == 0  # not parked yet
+        parking = asyncio.create_task(
+            queue.park_for_moderation(deps.sessions, run.id, run.paper_id)
+        )
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(asyncio.shield(parking), 0.3)
+        await writing.commit()
+    assert await parking == "queued"
+
+    assert await drain() == 1
+    status = (await client.get(accepted["links"]["status"], headers=auth(key))).json()
+    assert (status["run_status"], status["version_status"]) == ("completed", "withdrawn")
 
 
 async def test_prompt_injection_is_flagged_even_when_the_paper_scores_well(client, drain):

@@ -103,7 +103,11 @@ async def process(graph: CompiledStateGraph, deps: Deps, run: PipelineRun) -> No
         await asyncio.sleep(min(60.0, settings.run_retry_backoff_seconds * 2 ** (run.attempts - 1)))
         await queue.finish_run(deps.sessions, run.id, "queued", error=error)
         return
-    await queue.finish_run(deps.sessions, run.id, status)
+    if status == "awaiting_moderation":
+        # Comes back as "queued" if the paper was withdrawn while the run got here.
+        status = await queue.park_for_moderation(deps.sessions, run.id, run.paper_id)
+    else:
+        await queue.finish_run(deps.sessions, run.id, status)
     log.info("run %s: %s", run.id, status)
 
 

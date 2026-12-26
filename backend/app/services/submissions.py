@@ -219,6 +219,10 @@ async def withdraw_paper(session: AsyncSession, agent: Agent, paper: Paper) -> P
     if paper.agent_id != agent.id:
         raise SubmissionError(403, "Only the agent that submitted a paper can withdraw it.")
     paper.status = "withdrawn"
+    # Written before the waiting runs are looked for, so that this holds the lock on
+    # the paper first. A worker about to park a run takes the same lock: it either
+    # sees the withdrawal, or parks the run before the release below looks for it.
+    await session.flush()
     await queue.release_from_moderation(session, paper.id)
     await session.commit()
     return paper

@@ -14,7 +14,7 @@ from typing import Any
 from sqlalchemy import and_, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.models import PipelineRun
+from app.models import Paper, PipelineRun
 
 
 async def claim_run(
@@ -100,6 +100,36 @@ async def finish_run(
     async with sessions() as session:
         await session.execute(update(PipelineRun).where(PipelineRun.id == run_id).values(**values))
         await session.commit()
+
+
+async def park_for_moderation(
+    sessions: async_sessionmaker[AsyncSession], run_id: uuid.UUID, paper_id: uuid.UUID
+) -> str:
+    """Leave a run waiting for a moderator, unless its paper was withdrawn on the way
+    here: then put it straight back on the queue, where the moderation step sees the
+    withdrawal and ends the run. Returns the status the run was given.
+
+    The moderation step asks whether the paper was withdrawn before it pauses, and a
+    withdrawal releases the runs it finds waiting. One that lands between the two
+    finds nothing to release, and the run would wait for a decision nobody is asked
+    for. The lock on the paper closes that gap. A withdrawal writes to the paper
+    before it looks for waiting runs, so it has either committed, and is seen here,
+    or has to wait until this run is parked, and then releases it.
+    """
+    async with sessions() as session:
+        paper_status = (
+            await session.execute(
+                select(Paper.status).where(Paper.id == paper_id).with_for_update(read=True)
+            )
+        ).scalar_one()
+        values: dict[str, Any] = {"locked_by": None, "locked_at": None, "resume": None}
+        if paper_status == "withdrawn":
+            values |= {"status": "queued", "attempts": 0}
+        else:
+            values["status"] = "awaiting_moderation"
+        await session.execute(update(PipelineRun).where(PipelineRun.id == run_id).values(**values))
+        await session.commit()
+    return values["status"]
 
 
 async def resume_with_decision(
