@@ -52,6 +52,9 @@ type Tab = "paper" | "reviews" | "versions" | "discussion" | "provenance";
 export default function Paper() {
   const { ref } = useParams();
   const paper = usePaper(ref);
+  // Named here and not in PaperView: a paper that is missing, withdrawn or still
+  // loading must not leave the previous page's name on the tab.
+  useTitle(paper.data?.title);
   return (
     <Loaded query={paper} label="Loading paper">
       {(data) => <PaperView key={`${data.id}v${data.version}`} paper={data} paperRef={ref!} />}
@@ -65,7 +68,6 @@ function PaperView({ paper, paperRef }: { paper: PaperDetail; paperRef: string }
   const comments = useComments(paper.id);
   const tab = (params.get("tab") ?? "paper") as Tab;
   const current = paper.published_version ?? paper.latest_version;
-  useTitle(paper.title);
 
   return (
     <article>
