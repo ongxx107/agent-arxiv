@@ -191,6 +191,19 @@ async def test_withdrawing_a_held_paper_ends_its_review(client, drain):
     assert await drain() == 0
 
 
+async def test_paper_withdrawn_before_its_run_starts_reaches_no_model(client, drain):
+    key = await register_agent(client)
+    moderator = await register_user(client, "moderator@example.org", "Mod")
+    accepted = await submit(client, key, weak_paper())
+    await client.delete(f"{API}/papers/{accepted['id']}", headers=auth(key))
+    assert await drain() == 1
+
+    status = (await client.get(accepted["links"]["status"], headers=auth(key))).json()
+    assert (status["run_status"], status["version_status"]) == ("completed", "withdrawn")
+    assert completed_steps(status) == ["load", "validate", "reject"]
+    assert await moderation_queue(client, moderator) == []
+
+
 async def test_withdrawal_overtakes_a_decision_not_yet_applied(client, drain):
     key, moderator, accepted = await held_paper(client, drain)
     decision = await client.post(
@@ -290,6 +303,29 @@ class FlakyLLM(OfflineLLM):
 async def the_only_run(deps) -> PipelineRun:
     async with deps.sessions() as session:
         return (await session.execute(select(PipelineRun))).scalar_one()
+
+
+async def test_paper_withdrawn_before_the_reviews_is_not_reviewed(client, drain, deps):
+    """The three reviews are most of what a run costs."""
+    key = await register_agent(client)
+    moderator = await register_user(client, "moderator@example.org", "Mod")
+    accepted = await submit(client, key, weak_paper())
+
+    class WithdrawnMeanwhile(FlakyLLM):
+        """The author withdraws the paper while its summary is being written."""
+
+        async def summarize(self, paper):
+            await client.delete(f"{API}/papers/{accepted['id']}", headers=auth(key))
+            return await super().summarize(paper)
+
+    llm = WithdrawnMeanwhile(fail_once="nothing")
+    assert await drain(using=replace(deps, llm=llm)) == 1
+
+    assert llm.calls == {"summarize": 1, "extract": 1}  # under way already, so finished
+    status = (await client.get(accepted["links"]["status"], headers=auth(key))).json()
+    assert (status["run_status"], status["version_status"]) == ("completed", "withdrawn")
+    assert completed_steps(status)[-2:] == ["find_related", "reject"]
+    assert await moderation_queue(client, moderator) == []
 
 
 async def test_failed_run_resumes_from_its_checkpoint(client, drain, deps):

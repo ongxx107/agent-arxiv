@@ -20,6 +20,10 @@ Why a graph and not a function:
 - every step is checkpointed to Postgres, so a crash resumes from the last
   completed step instead of repeating model calls that were already paid for.
 
+An author can withdraw a paper while it is on its way through. Three steps ask
+first and send it straight to `reject`: `validate` (before any model call),
+`find_related` (before the reviews) and `moderation` (before it waits for a human).
+
 Each node replaces what it writes (delete, then insert), so running one twice
 leaves the same result as running it once.
 """
@@ -186,6 +190,8 @@ async def load(state: IngestState, deps: Deps) -> dict[str, Any]:
 @step("validate")
 async def validate(state: IngestState, deps: Deps) -> dict[str, Any]:
     """Cheap deterministic gates. Anything caught here never reaches a model."""
+    if await _withdrawn(state, deps):
+        return {"withdrawn": True, "problems": [], "_detail": {"withdrawn": True}}
     paper = state["paper"]
     problems: list[str] = []
     n_words = len(words(" ".join(s["content"] for s in paper["sections"])))
@@ -215,7 +221,7 @@ async def validate(state: IngestState, deps: Deps) -> dict[str, Any]:
 
 
 def after_validate(state: IngestState) -> str | list[str]:
-    if state["problems"]:
+    if state.get("withdrawn") or state["problems"]:
         return "reject"
     return ["embed", "summarize", "link_references"]
 
@@ -399,7 +405,13 @@ async def link_references(state: IngestState, deps: Deps) -> dict[str, Any]:
 
 @step("find_related")
 async def find_related(state: IngestState, deps: Deps) -> dict[str, Any]:
-    """Nearest published papers by embedding. The novelty reviewer reads them."""
+    """Nearest published papers by embedding. The novelty reviewer reads them.
+
+    The three reviews come next and are the most expensive part of a run, so this
+    is where a paper withdrawn in the meantime leaves the pipeline.
+    """
+    if await _withdrawn(state, deps):
+        return {"withdrawn": True, "_detail": {"withdrawn": True}}
     paper_id, _ = _ids(state)
     async with deps.sessions() as session:
         version = await _version(session, state)
@@ -434,8 +446,10 @@ async def find_related(state: IngestState, deps: Deps) -> dict[str, Any]:
 # --------------------------------------------------------------------------- review
 
 
-def fan_out_reviews(state: IngestState) -> list[Send]:
+def fan_out_reviews(state: IngestState) -> list[Send] | str:
     """One `review` task per aspect, run in parallel, each with only what it needs."""
+    if state.get("withdrawn"):
+        return "reject"
     shared = {
         key: state[key]  # type: ignore[literal-required]
         for key in ("run_id", "paper_id", "version", "public_id", "paper", "neighbors")
@@ -773,7 +787,7 @@ def build_ingest_graph() -> StateGraph:
     graph.add_edge("summarize", "extract_knowledge")
     # Join: wait for all three branches before looking for related work.
     graph.add_edge(["embed", "extract_knowledge", "link_references"], "find_related")
-    graph.add_conditional_edges("find_related", fan_out_reviews, ["review"])
+    graph.add_conditional_edges("find_related", fan_out_reviews, ["review", "reject"])
     graph.add_edge("review", "aggregate")
     graph.add_conditional_edges("aggregate", after_aggregate, ["publish", "moderation"])
     graph.add_conditional_edges("moderation", after_moderation, ["publish", "reject"])
