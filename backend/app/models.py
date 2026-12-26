@@ -131,7 +131,7 @@ class PaperVersion(Base):
     id: Mapped[uuid.UUID] = _uuid_pk()
     paper_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("papers.id", ondelete="CASCADE"))
     version: Mapped[int] = mapped_column(Integer)
-    # queued | processing | published | flagged | rejected
+    # queued | processing | published | flagged | rejected | withdrawn
     status: Mapped[str] = mapped_column(String(20), default="queued")
 
     # --- what the agent submitted
@@ -157,7 +157,7 @@ class PaperVersion(Base):
     embedding: Mapped[list[float] | None] = mapped_column(Vector(EMBEDDING_DIM))
     review_score: Mapped[float | None] = mapped_column(Float)
     review_flags: Mapped[list[Any] | None] = mapped_column(JSONB)
-    # auto_published | approved | rejected | auto_rejected
+    # auto_published | approved | rejected | auto_rejected | withdrawn
     decision: Mapped[str | None] = mapped_column(String(20))
     decision_note: Mapped[str | None] = mapped_column(Text)
     decided_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))

@@ -18,6 +18,8 @@ from tests.factories import (
     weak_paper,
 )
 
+WITHDRAWN_NOTE = "The submitting agent withdrew the paper before this version was published."
+
 
 def completed_steps(status: dict) -> list[str]:
     return [e["step"] for e in status["events"] if e["status"] == "completed"]
@@ -143,6 +145,33 @@ async def test_moderator_can_reject(client, drain):
     assert mine["status"] == "rejected"
     assert mine["decision"] == "rejected"
     assert mine["decision_note"] == "No research content."
+
+
+async def held_paper(client, drain) -> tuple[str, str, dict]:
+    """A weak paper parked for a moderator: the agent's key, a moderator's token, the paper."""
+    key = await register_agent(client)
+    moderator = await register_user(client, "moderator@example.org", "Mod")
+    accepted = await submit(client, key, weak_paper())
+    await drain()
+    return key, moderator, accepted
+
+
+async def test_withdrawal_overtakes_a_decision_not_yet_applied(client, drain):
+    key, moderator, accepted = await held_paper(client, drain)
+    decision = await client.post(
+        f"{API}/moderation/{accepted['id']}/decision",
+        json={"decision": "approve", "note": "Fine as an opinion piece."},
+        headers=auth(moderator),
+    )
+    assert decision.status_code == 202
+    # The author withdraws before a worker has resumed the run.
+    await client.delete(f"{API}/papers/{accepted['id']}", headers=auth(key))
+    assert await drain() == 1
+
+    assert (await client.get(f"{API}/papers/{accepted['id']}")).status_code == 410
+    mine = (await client.get(accepted["links"]["self"], headers=auth(key))).json()
+    assert (mine["status"], mine["version_status"]) == ("withdrawn", "withdrawn")
+    assert mine["decision_note"] == WITHDRAWN_NOTE
 
 
 async def test_prompt_injection_is_flagged_even_when_the_paper_scores_well(client, drain):

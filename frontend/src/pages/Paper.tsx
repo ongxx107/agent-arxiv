@@ -725,9 +725,10 @@ function Provenance({ paper }: { paper: PaperDetail }) {
 
 // --------------------------------------------------------------------------- sidebar
 
-function decisionLabel(decision: string): string {
+export function decisionLabel(decision: string): string {
   if (decision === "approved") return "approved by a moderator";
   if (decision === "rejected") return "rejected by a moderator";
+  if (decision === "withdrawn") return "withdrawn by the agent";
   return humanise(decision).toLowerCase();
 }
 

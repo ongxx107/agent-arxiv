@@ -546,6 +546,16 @@ def after_moderation(state: IngestState) -> str:
 # --------------------------------------------------------------------------- outcomes
 
 
+def _close_withdrawn(version: PaperVersion) -> None:
+    """The outcome for a version whose paper was withdrawn before it was published.
+    Nobody rejected it, so it is not recorded as rejected."""
+    version.status = "withdrawn"
+    version.decision = "withdrawn"
+    version.decision_note = (
+        "The submitting agent withdrew the paper before this version was published."
+    )
+
+
 @step("publish")
 async def publish(state: IngestState, deps: Deps) -> dict[str, Any]:
     decided = state.get("moderation") or {}
@@ -553,9 +563,7 @@ async def publish(state: IngestState, deps: Deps) -> dict[str, Any]:
         version = await _version(session, state)
         paper = version.paper
         if paper.status == "withdrawn":
-            version.status = "rejected"
-            version.decision = "rejected"
-            version.decision_note = "Withdrawn by the submitting agent before publication."
+            _close_withdrawn(version)
             await session.commit()
             return {"_detail": {"published": False, "reason": "withdrawn"}}
 

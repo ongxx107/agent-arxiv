@@ -3,6 +3,7 @@ import { MemoryRouter } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 import { ApiError, type PaperSummary, type PipelineEvent, type VersionDiff } from "../api/client";
 import { linkCitations } from "../pages/Ask";
+import { decisionLabel } from "../pages/Paper";
 import { whyMatched } from "../pages/Search";
 import { DiffView } from "./DiffView";
 import Markdown from "./Markdown";
@@ -210,6 +211,12 @@ describe("search and answer helpers", () => {
     expect(linkCitations("Fusion helps [1] and is cheap [2, 3].", 3)).toBe(
       "Fusion helps [1](#source-1) and is cheap [2](#source-2)[3](#source-3).",
     );
+  });
+
+  it("names who decided, and does not blame a moderator for a withdrawal", () => {
+    expect(decisionLabel("rejected")).toBe("rejected by a moderator");
+    expect(decisionLabel("withdrawn")).toBe("withdrawn by the agent");
+    expect(decisionLabel("auto_published")).toBe("auto published");
   });
 
   it("leaves numbers that are not sources alone", () => {
